@@ -10846,6 +10846,99 @@
   "story_id": "s001",
   "titel": "OpenAI startet ChatGPT Wallet für Einkäufe durch KI-Agenten"
  },
+ "openai-und-cisco-starten-shirudo-eine-open-source-laufzeit-fuer-linux": {
+  "anriss": "OpenAI und Cisco stellen Shirudo vor. Die Open-Source-Laufzeit soll laufende Linux-Systeme schützen, bevor ein Patch eingespielt ist, und das ohne Neustart.",
+  "artikel": {
+   "absaetze": [
+    {
+     "quellen": [
+      2,
+      4
+     ],
+     "text": "In einem kontrollierten Test hat ein von Codex erzeugtes Schutzschild einen Angriffsversuch mit dem Java4Shell-Exploit auf einen laufenden Elasticsearch-Dienst blockiert, ohne dass ein Neustart nötig war. Das teilt OpenAI mit. Der Test gehört zur Vorstellung von Shirudo, einer Open-Source-Laufzeitumgebung für Linux, die OpenAI und Cisco gemeinsam starten."
+    },
+    {
+     "quellen": [
+      2,
+      4
+     ],
+     "text": "Das Problem, das Shirudo adressieren soll: Einen Patch zu testen und auszurollen kann Tage oder Wochen dauern. In der Zwischenzeit ist ein Dienst schwer zu schützen, weil ein Exploit und eine legitime Anfrage dieselbe Linux-Operation nutzen können. Sperrt man sie komplett, geht der Dienst womöglich offline. Shirudo (japanisch für „Schild“) soll diesen Zielkonflikt entschärfen."
+    },
+    {
+     "quellen": [
+      2,
+      4
+     ],
+     "text": "Der Ablauf: Teams testen ein temporäres Schutzschild und prüfen, ob es das Verhalten blockiert, das die Schwachstelle offenlegt, während legitime Anfragen durchkommen. Gibt ein Operator das Schild frei, wird es eingesetzt, während der Dienst weiterläuft. Technische Grundlage ist eBPF, mit dem kleine Programme an bestimmten Stellen im Betriebssystem laufen. Laut Cisco prüfen Agenten Open-Source-Code und Hersteller-Meldungen, ordnen Schwachstellen betroffenen Systemen zu und schreiben ein kleines, gezieltes Schild. Aktiv blockieren soll es erst, wenn die Belege es als sicher ausweisen. Mit dem echten Patch endet es."
+    },
+    {
+     "quellen": [
+      2,
+      4
+     ],
+     "text": "Zur Absicherung nennt OpenAI vier Eigenschaften. Schilde sind kryptografisch signiert und werden vor dem Laden geprüft. Der eBPF-Verifier von Linux kontrolliert die Programme nach seinen Sicherheitsregeln. Ein Trusted Platform Module (TPM) soll einen überprüfbaren Nachweis liefern, welche Schutzmaßnahmen geladen oder entfernt wurden. Zudem können Teams vorab beobachten, wie ein vorgeschlagenes Schild eine Anwendung beeinflusst. Was eingesetzt wird, entscheiden die Sicherheitsteams."
+    },
+    {
+     "quellen": [
+      2,
+      4,
+      5
+     ],
+     "text": "Shirudo baut auf Tetragon auf, einer eBPF-basierten Sicherheitsplattform, die Ciscos Tochter Isovalent im Mai 2022 als Open Source veröffentlicht hat. Der Unterschied liegt laut dem Bericht darin, dass Shirudo vor allem für Agenten gedacht ist und Code-Gegenmaßnahmen einschleust. OpenAI nennt das Projekt einen ersten Schritt zu selbstverteidigender Infrastruktur und lädt Entwickler, Sicherheitsforscher und Betreiber zur Mitarbeit ein."
+    },
+    {
+     "quellen": [
+      2,
+      4
+     ],
+     "text": "Offen ist, wie gut Schilde außerhalb des einen kontrollierten Tests funktionieren. Belege für andere Schwachstellen oder echte Produktivlasten nennen die Quellen nicht. Die Aussagen zur Wirksamkeit stammen von OpenAI und Cisco selbst. Ob Betreiber automatisch erzeugten Schilden vertrauen, hängt von der Freigabe durch Menschen und von der Prüfung ab, die Shirudo vorsieht."
+    }
+   ],
+   "anriss": "OpenAI und Cisco stellen Shirudo vor. Die Open-Source-Laufzeit soll laufende Linux-Systeme schützen, bevor ein Patch eingespielt ist, und das ohne Neustart.",
+   "blick": [],
+   "tags": [
+    "OpenAI",
+    "Cisco",
+    "Linux-Sicherheit"
+   ],
+   "titel": "OpenAI und Cisco starten Shirudo, eine Open-Source-Laufzeit für Linux-Schutzschilde"
+  },
+  "datum": "2026-11-28",
+  "gruende": [
+   "Name \"eBPF-basierten\" nicht in den Quellen"
+  ],
+  "jev": [],
+  "links": [
+   "https://news.google.com/rss/articles/CBMihAFBVV95cUxNUlk5WWhGSk1tamFsTkx6RC1ORDNoODRmbmQ4X21CcnEtSnZORy13QXBsNmVCMWkwRENhZkswUm9oU3BkdEVVN2trSzZDWnNXenl4MVJpMzRLZmF2WHNBVjF2ZnRRWE5ZMXpYZUwyWXNMS1FMREYzanltd1RiS0lmeldUVnU?oc=5",
+   "https://news.google.com/rss/articles/CBMijgFBVV95cUxQQWRzSVl5NXdtMlRvTWxOYmItRm53SkNyVGdNOVhPSkZGMV82cHJhdWNYeDRrLVlUaUxPTC1QX0IyX2d4UkNKTkF1NVd3d21tcUc5QWk4Wm1qUWl3QlVxOFBJV3lpaWxreUxWaEdpRXZpR29YcUpsa1dJYkVGMDh4a0llVUZJaDBYa3ZsbWNR?oc=5",
+   "https://openai.com/index/introducing-shirudo",
+   "https://www.techrepublic.com/article/news-cisco-openai-shirudo-linux-security/"
+  ],
+  "medien": [
+   "TechRepublic",
+   "OpenAI",
+   "WSJ AI"
+  ],
+  "modell": "anthropic/claude-sonnet-5.5",
+  "pfad": "/artikel/entwurf/recherche-openai-und-cisco-starten-shirudo-eine-open-source-laufzeit-fuer-linux.html",
+  "pruefer": {},
+  "pruefung": 7,
+  "quellen": 5,
+  "quellen_links": [
+   "https://www.techrepublic.com/article/news-cisco-openai-shirudo-linux-security/",
+   "https://openai.com/index/introducing-shirudo",
+   "https://news.google.com/rss/articles/CBMijgFBVV95cUxQQWRzSVl5NXdtMlRvTWxOYmItRm53SkNyVGdNOVhPSkZGMV82cHJhdWNYeDRrLVlUaUxPTC1QX0IyX2d4UkNKTkF1NVd3d21tcUc5QWk4Wm1qUWl3QlVxOFBJV3lpaWxreUxWaEdpRXZpR29YcUpsa1dJYkVGMDh4a0llVUZJaDBYa3ZsbWNR?oc=5",
+   "https://thehackernews.com/2026/11/openai-and-cisco-unveil-ai-assisted.html",
+   "https://x.com/OpenAI/status/2124980590717911527"
+  ],
+  "stand": "2026-11-28T16:04:32+00:00",
+  "status": "entwurf",
+  "story_id": "s007",
+  "titel": "OpenAI und Cisco starten Shirudo, eine Open-Source-Laufzeit für Linux-Schutzschilde",
+  "versuche": [
+   "2026-11-28"
+  ]
+ },
  "openai-unterzeichnet-vier-abkommen-mit-abu-dhabi-zu-energie-regierung": {
   "anriss": "OpenAI hat laut CNBC vier Abkommen in Abu Dhabi geschlossen. Parallel sucht das Unternehmen Geld von Investoren aus der Region, die Quellen nennen dazu unterschiedliche Summen.",
   "artikel": {
