@@ -24,7 +24,8 @@ Ablauf:
 
 Env-Variablen:
   TELEGRAM_TOKEN   (Secret)
-  TELEGRAM_CHAT_ID (optional) Default 9096438
+  TELEGRAM_CHAT_ID (optional) Default 9096438. Nur Codes aus diesem Chat zaehlen
+                   (NUR_EIGENER_CHAT, seit 30.11.26).
   IG_USER_ID       (Secret)
   IG_ACCESS_TOKEN  (Secret)
   SITE_BASE        (optional) Default https://ki-news.live
@@ -152,6 +153,25 @@ def post_card_to_instagram(card: dict) -> str:
     return f"OK: Gepostet auf scampy_ki! Media-ID: {pub['id']}"
 
 
+# 30.11.26: Insta-Codes ("ip:...") zaehlen nur noch aus TELEGRAM_CHAT_ID, dem Chat, in den die Karten mit dem
+# Knopf gehen. Vorher konnte jeder, der dem Bot schreibt, mit einem Code einen Insta-Post ausloesen. Die
+# Karten-IDs stehen oeffentlich in cards.json, und find_card nimmt auch Teilstuecke. Ein leerer Code ("ip:")
+# wird ebenfalls ignoriert, er passte bisher auf die erste Karte. Kill-Switch: NUR_EIGENER_CHAT = False.
+NUR_EIGENER_CHAT = True
+
+
+def aus_eigenem_chat(upd: dict) -> bool:
+    """True, wenn Nachricht oder Klick aus TELEGRAM_CHAT_ID kommt. Beim alten Inline-Knopf zaehlt der Chat
+    der Nachricht mit dem Knopf, fehlt diese, der Absender."""
+    msg = upd.get("message")
+    if msg:
+        chat = (msg.get("chat") or {}).get("id", "")
+    else:
+        cq = upd.get("callback_query") or {}
+        chat = ((cq.get("message") or {}).get("chat") or {}).get("id") or (cq.get("from") or {}).get("id", "")
+    return str(chat) == TELEGRAM_CHAT_ID
+
+
 def main() -> None:
     if not TG_TOKEN:
         print("FEHLER: TELEGRAM_TOKEN fehlt.")
@@ -190,6 +210,12 @@ def main() -> None:
                     callback_id = cq.get("id", "")
 
         if prefix is None:
+            continue
+        if NUR_EIGENER_CHAT and not aus_eigenem_chat(upd):
+            print("Insta-Code aus fremdem Chat ignoriert.")
+            continue
+        if not prefix.strip():
+            print("Leerer Insta-Code ignoriert.")
             continue
 
         def feedback(text: str) -> None:
