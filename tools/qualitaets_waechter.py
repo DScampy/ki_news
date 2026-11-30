@@ -17,6 +17,9 @@ Geprueft wird:
   4. OpenRouter: Modelle der letzten 14 Tage, die in registry/registry.json fehlen.
   5. HuggingNews: Storys ab 300 Tweets aus den letzten 24 Stunden, die der Finder
      (hn_finder_shadow.json) nicht bei uns gefunden hat. Es werden keine HN-Texte gespeichert.
+  6. Recherche (30.11.26): Story mit mindestens 8 Medien, zu der kein veroeffentlichter
+     Recherche-Artikel gehoert (recherche/index.json, ab 2 gemeinsamen Links wie in
+     recherche_artikel.py). Nennt den Grund des letzten Entwurfs, wenn es einen gibt.
 
 Gemeldet wird nur, was neu ist (Zustandsdatei). Ein Fund macht den Lauf nie rot. Rot heisst:
 der Waechter selbst ist kaputt.
@@ -49,6 +52,12 @@ OR_TAGE = 14
 HN_MIN_TWEETS = 300
 HN_STUNDEN = 24
 ZUSTAND_TAGE = 7            # ein Fund, der so lange nicht mehr auftaucht, gilt danach wieder als neu
+# Pruefung 6 (30.11.26): grosse Story ohne Recherche. Gemessen an 136 Laeufen vom 16. bis 30.11.:
+# 5 Meldungen, alle echte Luecken (Huang-Rueckkehr 16.11. und 23.11., Kress 18.11., Boersengang 19.11.,
+# Riemann 20.11.). Kill-Switch nur fuer diese Pruefung: GROSSLAGE_PRUEFEN = False.
+GROSSLAGE_PRUEFEN = True
+GROSSLAGE_MEDIEN = 8        # wie GROSSLAGE_MEDIEN in recherche_artikel.py
+ANKER_MIN_LINKS = 2         # wie ANKER_MIN_LINKS in recherche_artikel.py
 
 ROOT = Path(__file__).resolve().parent.parent
 STOPP = set("the a an of to in for and on with is its at by as from after over new says will has are be "
@@ -322,6 +331,57 @@ def pruefe_huggingnews(hn):
     return funde
 
 
+def pruefe_grosslage(news, register, zustand):
+    """Storys mit mindestens GROSSLAGE_MEDIEN Medien ohne veroeffentlichten Recherche-Artikel.
+
+    Medien zaehlen wie _medien() in recherche_artikel.py (verschiedene Quellen der Story). Ein Artikel gehoert
+    zur Story ab ANKER_MIN_LINKS gemeinsamen Links (bei Artikeln mit nur einem Link reicht der eine).
+    Die story_id wechselt je Lauf. Darum bekommt dieselbe Lage denselben Schluessel, sobald sie
+    ANKER_MIN_LINKS Links mit einem schon gemeldeten Fund teilt (Links stehen in der Zustandsdatei).
+    """
+    funde = []
+    storys = {}
+    for n in news or []:
+        if n.get("story_id") and n.get("link"):
+            storys.setdefault(n["story_id"], []).append(n)
+    eintraege = [(e, set(e.get("links") or [])) for e in (register or {}).values() if isinstance(e, dict)]
+    bekannt = {k: set(v.get("links") or []) for k, v in (zustand or {}).items()
+               if k.startswith("grosslage:") and isinstance(v, dict)}
+    for glieder in storys.values():
+        medien = {(g.get("source") or "").strip().lower() for g in glieder} - {""}
+        if len(medien) < GROSSLAGE_MEDIEN:
+            continue
+        links = {l for g in glieder for l in (g.get("link"), g.get("link_verlag")) if l}
+
+        def gemeinsam(el):
+            n = len(links & el)
+            return n if el and n >= min(ANKER_MIN_LINKS, len(el)) else 0
+
+        if any(e.get("status") != "entwurf" and gemeinsam(el) for e, el in eintraege):
+            continue
+        entwuerfe = sorted(((gemeinsam(el), e.get("stand_aktualisiert") or e.get("stand") or e.get("datum") or "", e)
+                            for e, el in eintraege if e.get("status") == "entwurf" and gemeinsam(el)),
+                           key=lambda x: (x[1], x[0]), reverse=True)
+        if entwuerfe:
+            e = entwuerfe[0][2]
+            gruende = [str(g) for g in (e.get("gruende") or [])]
+            versuch = "letzter Entwurf %s UTC%s" % (
+                entwuerfe[0][1][:16].replace("T", " "),
+                (", Grund: %s%s" % (gruende[0][:140], " (+%d weitere)" % (len(gruende) - 1) if len(gruende) > 1 else ""))
+                if gruende else "")
+        else:
+            versuch = "kein Versuch im Register"
+        aeltester = min(glieder, key=lambda g: (g.get("first_seen") or "", g["link"]))
+        schluessel = next((k for k, bl in bekannt.items() if len(links & bl) >= ANKER_MIN_LINKS),
+                          "grosslage:" + aeltester["link"])
+        bekannt.setdefault(schluessel, set()).update(links)
+        rep = max(glieder, key=lambda g: g.get("score") or 0)
+        funde.append({"art": "Recherche", "schluessel": schluessel, "links": sorted(links),
+                      "text": "Story mit %d Medien ohne veroeffentlichte Recherche (%s): %s" % (
+                          len(medien), versuch, kurz(rep))})
+    return funde
+
+
 # ── Zustand, Ausgabe, Telegram ──────────────────────────────────────────────
 
 def zustand_abgleichen(pfad, funde, jetzt_iso, jetzt):
@@ -333,9 +393,11 @@ def zustand_abgleichen(pfad, funde, jetzt_iso, jetzt):
         alt = zustand.get(f["schluessel"])
         if not alt:
             neu.append(f)
-            zustand[f["schluessel"]] = {"erst": jetzt_iso, "zuletzt": jetzt_iso}
+            alt = zustand[f["schluessel"]] = {"erst": jetzt_iso, "zuletzt": jetzt_iso}
         else:
             alt["zuletzt"] = jetzt_iso
+        if f.get("links"):          # Pruefung 6: Links merken, damit dieselbe Lage im naechsten Lauf wiedererkannt wird
+            alt["links"] = sorted(set(alt.get("links") or []) | set(f["links"]))[:400]
     grenze = jetzt - ZUSTAND_TAGE * 86400
     for k in list(zustand):
         try:
@@ -421,6 +483,10 @@ def main():
         ("Modellatlas", lambda: pruefe_atlas(atlas)),
         ("HuggingNews", lambda: pruefe_huggingnews(lade_json(daten / "hn_finder_shadow.json", {}))),
     ]
+    if GROSSLAGE_PRUEFEN:
+        pruefungen.append(("Recherche", lambda: pruefe_grosslage(
+            news_repo.get("news"), lade_json(daten / "recherche" / "index.json", {}),
+            lade_json(args.zustand, {}) if args.zustand else {})))
     if not args.ohne_netz:
         pruefungen.append(("OpenRouter", lambda: pruefe_openrouter(lade_json(daten / "registry" / "registry.json", {}), jetzt)))
     for name, pruefe in pruefungen:
