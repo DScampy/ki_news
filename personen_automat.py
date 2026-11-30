@@ -7,7 +7,8 @@ Liste:    personen.json, von Hand gepflegt. Dieses Skript liest sie nur.
 
 Regeln (Plan vom 15.11.26, von Daniel freigegeben):
 - Stationen kommen aus Wikidata (CC0): Amt (P39), Arbeitgeber (P108), Ausbildung (P69) und Gruendung
-  (P112 am Unternehmen). Wikipedia-Text wird nicht uebernommen (CC BY-SA), Fotos gibt es keine.
+  (P112 am Unternehmen). Wikipedia-Text wird nicht uebernommen (CC BY-SA). Fotos seit 30.11.26 nur aus
+  Wikimedia Commons mit freier Lizenz und Urhebernennung, als eigene Kopie (siehe FOTOS_AKTIV).
 - Eine Station erscheint nur mit Beleg. Beleg A: die Wikidata-Aussage nennt eine Quelle ausserhalb der
   Wikipedia. Eine Adresse (P854) wird abgerufen und muss Nachname und Organisation enthalten. Eine
   Datenbank (P248) zaehlt, wenn sie kein Wikimedia-Projekt ist. Beleg B: eine eigene Meldung, und ein
@@ -57,6 +58,22 @@ WANDEL_TAGE = 7
 NEWS_MAX = 5
 VORSCHLAG_MIN = 5               # Personen-Vorschlag ab so vielen Titeln in 7 Tagen
 PRUEFER_MODELLE = ["google/gemini-3.8-flash", "anthropic/claude-haiku-5.5"]
+
+# Fotos (30.11.26, Daniel: "bei den Personen fehlte bislang auch ein Foto der Person"). Das aendert die
+# Regel vom 15.11. ("Fotos gibt es keine"). Quelle ist das Bild aus Wikidata (P18) auf Wikimedia Commons.
+# Es erscheint nur mit freier Lizenz (FOTO_LIZENZ_RX) und genanntem Urheber. Die Seite zeigt eine eigene
+# Kopie unter personen/fotos/ (FOTO_BREITE Pixel breit), kein Bild von fremden Servern. Urheber, Lizenz und
+# Link zur Dateiseite stehen unter "Woher die Angaben kommen". Nur fuer schutz "oeffentlich" mit Freigabe,
+# nie fuer "nur_fall" oder "gesperrt". "foto": false in personen.json schaltet das Foto einer Person ab.
+# "foto_datei" nimmt statt des Wikidata-Bildes eine andere Datei von Commons (gleiche Lizenzpruefung), z. B. einen
+# Ausschnitt "... (cropped).jpg". "foto_ausschnitt": "X% Y% Zoom" vergroessert den Kreis auf diesen Punkt.
+# Kill-Switch FOTOS_AKTIV = False: die Seiten sehen wieder aus wie vorher, nichts wird geholt.
+FOTOS_AKTIV = True
+FOTO_BREITE = 330               # Breite der Kopie in Pixeln. 330 ist eine Standardgroesse von Wikimedia, bei 400
+                                # kam fuer eine PNG-Datei das Original (423 KB). Reicht fuer 112 px auch doppelt dicht.
+FOTO_MAX_BYTES = 300_000
+FOTO_PRUEF_TAGE = 7             # Bild und Lizenz je Person hoechstens einmal pro Woche neu pruefen
+FOTO_LIZENZ_RX = re.compile(r"^(?:CC0(?: 1\.0)?|Public domain|CC BY(?:-SA)? \d\.\d(?: [a-z]{2,3})?)$", re.I)
 
 SITE = "https://ki-news.live"
 ORDNER = "personen"
@@ -222,6 +239,175 @@ def _hole_json(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": UA_WD, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())
+
+
+# ── Fotos (FOTOS_AKTIV) ──────────────────────────────────────────────────────
+
+_TAG_RX = re.compile(r"<[^>]+>")
+_ENDUNG = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+def _klartext(roh, laenge=120):
+    """Urheber aus Commons kommt als HTML (oft ein Link). Hier nur der Text."""
+    t = html.unescape(_TAG_RX.sub(" ", roh or ""))
+    return re.sub(r"\s+", " ", t).strip()[:laenge]
+
+
+def _hole_bild(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA_WD})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        typ = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        daten = r.read(FOTO_MAX_BYTES + 1)
+    if len(daten) > FOTO_MAX_BYTES:
+        raise ValueError("Bild groesser als FOTO_MAX_BYTES")
+    return typ, daten
+
+
+def _p18(claims):
+    """Dateiname des Bildes (P18): bevorzugter Rang zuerst, veraltete nie."""
+    beste = None
+    for c in claims.get("P18", []):
+        if c.get("rank") == "deprecated":
+            continue
+        wert = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+        if not isinstance(wert, str) or not wert:
+            continue
+        if c.get("rank") == "preferred":
+            return wert
+        beste = beste or wert
+    return beste
+
+
+def _commons_info(titel):
+    """Lizenz, Urheber, Dateiseite und Vorschau-Adresse je Datei ("File:<Name>" wie in Wikidata)."""
+    info = {}
+    for i in range(0, len(titel), 40):
+        roh = _hole_json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
+            "action": "query", "titles": "|".join(titel[i:i + 40]), "prop": "imageinfo",
+            "iiprop": "extmetadata|url|sha1", "iiurlwidth": FOTO_BREITE, "format": "json"}))
+        q = roh.get("query") or {}
+        zurueck = {n.get("to"): n.get("from") for n in q.get("normalized") or []}
+        for pg in (q.get("pages") or {}).values():
+            ii = (pg.get("imageinfo") or [{}])[0]
+            em = ii.get("extmetadata") or {}
+
+            def wert(k):
+                return str((em.get(k) or {}).get("value") or "")
+            info[zurueck.get(pg.get("title"), pg.get("title"))] = {
+                "lizenz": _klartext(wert("LicenseShortName"), 40), "lizenz_url": wert("LicenseUrl").strip(),
+                "urheber": _klartext(wert("Artist")), "seite": ii.get("descriptionurl") or "",
+                "vorschau": ii.get("thumburl") or "", "sha1": ii.get("sha1") or ""}
+    return info
+
+
+def _wunschdatei(p):
+    """foto_datei aus personen.json ohne "File:" oder "Datei:" davor, sonst leer."""
+    return re.sub(r"^(?:File|Datei):", "", str(p.get("foto_datei") or "").strip(), flags=re.I).strip()
+
+
+def _foto_faellig(f, jetzt, wunsch=""):
+    """Normal einmal pro FOTO_PRUEF_TAGE, sofort bei einer neuen foto_datei. Nach einem gescheiterten Abruf
+    erst ab "nochmal_ab" (ein Tag), damit nicht jeder Lauf dieselbe Datei wieder versucht."""
+    if f.get("nochmal_ab"):
+        return _alter_stunden(f["nochmal_ab"], jetzt) >= 0
+    if wunsch and wunsch != f.get("datei"):
+        return True
+    return _alter_stunden(f.get("geprueft", ""), jetzt) >= FOTO_PRUEF_TAGE * 24
+
+
+def fotos_pflegen(seiten, fotos, ziel, jetzt):
+    """Fuer faellige Personen (FOTO_PRUEF_TAGE) Bildname, Lizenz und Urheber pruefen und, wenn sich das Bild
+    geaendert hat, eine Kopie nach personen/fotos/ legen. fotos = cache["fotos"], wird geaendert.
+    Faellt Wikidata oder Commons aus, bleibt der alte Stand (I8). Rueckgabe: Zahl der neu geholten Bilder."""
+    faellig = [p for p in seiten if p.get("foto") is not False
+               and _foto_faellig(fotos.get(p["id"]) or {}, jetzt, _wunschdatei(p))]
+    if not faellig:
+        return 0
+    ent = {}
+    for i in range(0, len(faellig), 40):
+        roh = _hole_json("https://www.wikidata.org/w/api.php?" + urllib.parse.urlencode(
+            {"action": "wbgetentities", "ids": "|".join(p["qid"] for p in faellig[i:i + 40]),
+             "props": "claims", "format": "json"}))
+        ent.update(roh.get("entities") or {})
+    dateien = {p["id"]: _wunschdatei(p) or _p18((ent.get(p["qid"]) or {}).get("claims") or {}) for p in faellig}
+    info = _commons_info(sorted({"File:" + d for d in dateien.values() if d}))
+    geholt = 0
+    for p in faellig:
+        alt = fotos.get(p["id"]) or {}
+        d = dateien.get(p["id"])
+        i = info.get("File:" + d) if d else None
+        grund = ""
+        if not d:
+            grund = "kein Bild in Wikidata"
+        elif not i or not i["vorschau"] or not i["seite"]:
+            grund = "Commons ohne Angaben"
+        elif not FOTO_LIZENZ_RX.match(i["lizenz"]):
+            grund = f"Lizenz {i['lizenz'] or 'unbekannt'} nicht frei"
+        elif not i["urheber"]:
+            grund = "kein Urheber genannt"
+        if grund:
+            fotos[p["id"]] = {"geprueft": _iso(jetzt), "datei": d or "", "grund": grund}
+            log(f"{p['name']}: kein Foto ({grund})")
+            continue
+        neu = {"geprueft": _iso(jetzt), "datei": d, "lizenz": i["lizenz"], "lizenz_url": i["lizenz_url"],
+               "urheber": i["urheber"], "seite": i["seite"], "sha1": i["sha1"]}
+        vorhanden = alt.get("pfad") and (ziel.parent / alt["pfad"].lstrip("/")).exists()
+        if vorhanden and alt.get("sha1") == i["sha1"] and alt.get("datei") == d:
+            neu.update(pfad=alt["pfad"], v=alt.get("v") or "")
+        else:
+            try:
+                typ, daten = _hole_bild(i["vorschau"])
+                endung = _ENDUNG.get(typ)
+                if not endung:
+                    raise ValueError(f"kein Bild ({typ or 'ohne Typ'})")
+                datei = ziel / "fotos" / f"{p['id']}.{endung}"
+                datei.parent.mkdir(parents=True, exist_ok=True)
+                if not datei.exists() or datei.read_bytes() != daten:
+                    datei.write_bytes(daten)
+                neu.update(pfad=f"/{ORDNER}/fotos/{p['id']}.{endung}", v=hashlib.sha1(daten).hexdigest()[:8])
+                geholt += 1
+                log(f"{p['name']}: Foto geholt ({len(daten) // 1024} KB, {i['lizenz']}, {i['urheber'][:40]})")
+            except Exception as ex:
+                log(f"{p['name']}: Foto nicht geholt ({type(ex).__name__} {getattr(ex, 'code', '')} "
+                    f"{str(ex)[:60]}), alter Stand bleibt, neuer Versuch in einem Tag")
+                fotos[p["id"]] = dict(alt, nochmal_ab=_iso(jetzt + timedelta(days=1)))
+                continue
+        fotos[p["id"]] = neu
+    return geholt
+
+
+def foto_fuer(p, fotos, ziel):
+    """Fotoeintrag fuer die Seite oder None (Schalter aus, abgewaehlt, kein freies Bild, Datei fehlt)."""
+    if not FOTOS_AKTIV or p.get("foto") is False or not p.get("freigabe"):
+        return None
+    if (p.get("schutz") or "oeffentlich") != "oeffentlich":
+        return None
+    f = fotos.get(p["id"]) or {}
+    if not f.get("pfad") or not f.get("urheber") or not FOTO_LIZENZ_RX.match(f.get("lizenz") or ""):
+        return None
+    if not (ziel.parent / f["pfad"].lstrip("/")).exists():
+        return None
+    return f
+
+
+_AUSSCHNITT_RX = re.compile(r"^(\d{1,3})% (\d{1,3})% ([1-3](?:\.\d{1,2})?)$")
+
+
+def _foto_tag(p, f, klasse, breite, attr):
+    """<img> fuer das Foto. Mit foto_ausschnitt "X% Y% Zoom" in einem runden Rahmen, vergroessert auf den Punkt."""
+    esc = html.escape
+    src = f'{esc(f["pfad"])}?v={esc(f.get("v") or "")}'
+    m = _AUSSCHNITT_RX.match(str(p.get("foto_ausschnitt") or "").strip())
+    if m and int(m.group(1)) <= 100 and int(m.group(2)) <= 100:
+        pos = f"{m.group(1)}% {m.group(2)}%"
+        return (f'<span class="{klasse} rahmen"><img src="{src}" {attr} width="{breite}" height="{breite}" '
+                f'style="object-position:{pos};transform:scale({m.group(3)});transform-origin:{pos}"/></span>')
+    return f'<img class="{klasse}" src="{src}" {attr} width="{breite}" height="{breite}"/>'
+
+
+def _initialen(name):
+    teile = [t for t in re.split(r"[\s-]+", name) if t]
+    return "".join(t[0] for t in (teile[:1] + teile[-1:] if len(teile) > 1 else teile)).upper()
 
 
 def _zeit(q):
@@ -713,6 +899,14 @@ ul.weitere a.t:hover{color:var(--akzent)}
 .hinweis{font-size:.8125rem;color:var(--grau);margin-top:2rem}
 .fuss{display:flex;flex-wrap:wrap;gap:4px 14px;padding-top:18px;padding-bottom:32px;font-size:.8125rem;color:var(--grau)}
 .fuss a{color:var(--grau)}
+.foto{float:right;width:112px;height:112px;margin:.25rem 0 .75rem 1rem;border-radius:50%;object-fit:cover;object-position:50% 22%;background:var(--linie)}
+article h2{clear:right}
+ul.weitere li.person{display:flex;gap:12px;align-items:flex-start}
+.mini{flex:none;width:44px;height:44px;margin-top:.2rem;border-radius:50%;object-fit:cover;object-position:50% 22%;background:var(--linie)}
+.mini.leer{display:flex;align-items:center;justify-content:center;font-size:.8125rem;color:var(--grau)}
+.rahmen{display:block;overflow:hidden}
+.rahmen img{display:block;width:100%;height:100%;object-fit:cover}
+@media (max-width:480px){.foto{width:84px;height:84px}}
 @media (min-width:1024px){html.kl-leiste-offen body{padding-left:240px}}
 """.strip()
 
@@ -802,6 +996,9 @@ def personen_seite(p, d, index, jetzt):
         kopf = "Noch keine belegte Rolle. Die belegten Stationen stehen unten" if st else "Noch keine belegten Stationen"
     k = []
     k.append(f'<article><p class="meta">Person · Stand {_datum_de(d["stand"])}</p>')
+    foto = d.get("foto")
+    if foto:
+        k.append(_foto_tag(p, foto, "foto", 112, f'alt="{esc(p["name"])}" decoding="async"'))
     k.append(f"<h1>{esc(p['name'])}</h1>")
     k.append(f'<p class="anriss">{esc(kopf)}.</p>')
     w = d.get("wandel")
@@ -842,6 +1039,12 @@ def personen_seite(p, d, index, jetzt):
              'Sprachmodell am Meldungstext. Beginn und Ende stehen nur mit externer Quelle da. Familie, Wohnort, '
              'Vermögen und Geburtsdatum zeigen wir nicht. Etwas falsch? Schreiben Sie uns über das '
              '<a href="/Impressum.html">Impressum</a>.</p>')
+    if foto:
+        lizenz = (f'<a href="{esc(foto["lizenz_url"])}" rel="noopener license">{esc(foto["lizenz"])}</a>'
+                  if foto.get("lizenz_url") else esc(foto["lizenz"]))
+        k.append(f'<p class="quelle">Foto: {esc(foto["urheber"])}, {lizenz}, über '
+                 f'<a href="{esc(foto["seite"])}" rel="noopener">Wikimedia Commons</a>. '
+                 'Für diese Seite verkleinert und rund zugeschnitten.</p>')
     k.append("</article>")
     beschr = f"{p['name']}: {kopf}. Belegte Stationen und aktuelle Meldungen bei KI News."
     ld = {"@context": "https://schema.org", "@type": "ProfilePage", "inLanguage": "de",
@@ -869,14 +1072,24 @@ def uebersicht(daten, index, jetzt):
         z = f'<span class="zahl">{d["n7"]}</span> Meldungen in 7 Tagen, <span class="zahl">{d["n30"]}</span> in 30 Tagen'
         z += f", zuletzt am {zuletzt}" if zuletzt else ""
         w = " · neue Meldung zur Rolle" if d.get("wandel") else ""
-        li.append(f'<li><a class="t" href="/{ORDNER}/{p["id"]}.html">{esc(p["name"])}</a><br/>'
-                  f'<span class="quelle">{esc(kopf)}{w}</span><br/><span class="quelle">{z}</span></li>')
+        text = (f'<a class="t" href="/{ORDNER}/{p["id"]}.html">{esc(p["name"])}</a><br/>'
+                f'<span class="quelle">{esc(kopf)}{w}</span><br/><span class="quelle">{z}</span>')
+        if not FOTOS_AKTIV:
+            li.append(f"<li>{text}</li>")
+            continue
+        f = d.get("foto")
+        bild = (_foto_tag(p, f, "mini", 44, 'alt="" loading="lazy" decoding="async"') if f
+                else f'<span class="mini leer" aria-hidden="true">{esc(_initialen(p["name"]))}</span>')
+        li.append(f'<li class="person">{bild}<div>{text}</div></li>')
+    fotohinweis = (" Fotos: Wikimedia Commons, Urheber und Lizenz stehen auf der jeweiligen Personenseite."
+                   if any(d.get("foto") for d in zeilen) else "")
     k = ['<article><p class="meta">Personen</p>', "<h1>Wer gerade in den KI-News steht</h1>",
          '<p class="anriss">Kurze Lebensläufe der Personen, die in unseren Meldungen oft vorkommen. '
          'Jede Station hat einen Beleg. Sortiert nach Meldungen der letzten sieben Tage.</p>',
          '<ul class="weitere">' + "".join(li) + "</ul>",
          '<p class="hinweis">Die Liste pflegt die Redaktion von Hand. Aufgenommen werden Personen aus der '
-         'Branche, die in ihrer Rolle öffentlich auftreten. Privatleute bekommen keine eigene Seite.</p>',
+         'Branche, die in ihrer Rolle öffentlich auftreten. Privatleute bekommen keine eigene Seite.'
+         f'{fotohinweis}</p>',
          "</article>"]
     return _gerust("Personen in den KI-News", "Kurze, belegte Lebensläufe der Personen, die in den KI-News "
                    "gerade oft vorkommen.", f"/{ORDNER}/", index, k)
@@ -973,6 +1186,15 @@ def erzeuge(base, jetzt=None):
     except Exception as ex:
         log(f"Wikidata-Bezeichnungen ausgefallen: {type(ex).__name__}")
 
+    fotos = cache.setdefault("fotos", {})
+    if FOTOS_AKTIV:
+        try:
+            n = fotos_pflegen([p for p in seiten if p.get("freigabe")], fotos, ziel, jetzt)
+            if n:
+                log(f"{n} Fotos neu geholt")
+        except Exception as ex:
+            log(f"Fotos ausgefallen: {type(ex).__name__} {getattr(ex, 'code', '')}, alter Stand bleibt")
+
     quellen = Quellenpruefung(cache, jetzt)
     modell = Modellpruefung(cache, jetzt)
     if not modell.key:
@@ -1002,7 +1224,7 @@ def erzeuge(base, jetzt=None):
         d = {"p": p, "stationen": st, "weg": weg, "lastrevid": e.get("lastrevid"),
              "wd_stand": (e.get("modified") or "")[:10], "news": news_auswahl(t),
              "n7": sum(_datum(n) >= h7 for n, _ in t), "n30": sum(_datum(n) >= h30 for n, _ in t),
-             "wandel": wandel_finden(t, jetzt)}
+             "wandel": wandel_finden(t, jetzt), "foto": foto_fuer(p, fotos, ziel)}
         neueste = max([_datum(n) for n in d["news"]] + [d["wd_stand"]])
         d["stand"] = neueste
         log(f"{p['name']}: {len(st)} Stationen belegt, {weg} weggelassen, {d['n7']} Meldungen in 7 Tagen"
