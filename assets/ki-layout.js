@@ -116,6 +116,11 @@
      (pointer:fine), auf Tablets mit Touch bleibt der Griff 20 px breit zum Antippen.
      Kill-Switch: GRIFF_SCHMAL = false. */
   var GRIFF_SCHMAL = true;
+  /* Touch (30.11.26): Auf Tablets ab 1024 px lag der 20 px breite Griff 4 px über dem Aufmacher.
+     Jetzt sieht der Griff aus wie mit Maus (12 px), die Tippfläche bleibt wie bisher 20 px breit
+     (unsichtbares ::after). Antippen wirkt also genau wie vorher, nur sieht man nichts mehr über dem Inhalt.
+     Kill-Switch: GRIFF_TOUCH_SCHMAL = false, dann wieder 20 px sichtbar. */
+  var GRIFF_TOUCH_SCHMAL = true;
 
   /* ── Chrome-CSS (Tailwind-unabhängig — funktioniert überall) ── */
   var CSS = [
@@ -212,6 +217,7 @@
     '@media(min-width:1024px){#sidebar-toggle{display:flex;}}',
     '#sidebar-toggle .material-symbols-outlined{font-size:14px;font-weight:700;}',
     GRIFF_SCHMAL ? '@media(pointer:fine){#sidebar-toggle{width:12px;padding:0;}#sidebar-toggle .material-symbols-outlined{font-size:12px;}}' : '',
+    GRIFF_SCHMAL && GRIFF_TOUCH_SCHMAL ? '@media(pointer:coarse){#sidebar-toggle{width:12px;padding:0;}#sidebar-toggle .material-symbols-outlined{font-size:12px;}#sidebar-toggle::after{content:"";position:absolute;top:0;bottom:0;left:0;width:20px;}}' : '',
     '#sidebar-backdrop{position:fixed;inset:0;z-index:48;background:rgba(0,0,0,0.6);backdrop-filter:blur(2px);opacity:0;visibility:hidden;transition:opacity .28s ease,visibility .28s ease;}',
     '#sidebar-backdrop.open{opacity:1;visibility:visible;}',
     '@media(min-width:1024px){#sidebar-backdrop{display:none !important;}}',
