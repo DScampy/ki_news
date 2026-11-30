@@ -1173,6 +1173,63 @@ def _fremde_buchstaben(text, quelle=""):
     return "".join(funde)
 
 
+# 30.11.26: Vorbehalt aus dem Originaltitel erhalten. Gemessen im summary-cache (31.10. bis
+# 30.11., 5126 Uebersetzungen): Steht im Original "reportedly", "sources say", "says report",
+# ", Bloomberg reports" oder "offenbar", fehlte der Vorbehalt im deutschen Titel oft ganz.
+# Beispiele: "NVIDIA Being Investigated By The SEC For Accounting Issues, Says Report" wurde zu
+# "Die SEC untersucht NVIDIA wegen Rechnungslegungsfragen", "Heiliger Gral der Mathematik
+# offenbar gefallen: ..." zu "Anthropic-Forscher löst Riemannsche Vermutung mit KI.". Eine
+# Behauptung klingt dann wie eine bestätigte Tatsache. Wirkt nur auf neue Übersetzungen in
+# summarize_news(): englisch kommt "Bericht: " oder "Insider: " vor den Titel, bei deutschen
+# Quellen gilt der Originaltitel. Der Prompt verlangt den Vorbehalt außerdem selbst.
+# Kill-Switch: TITEL_VORBEHALT = False.
+TITEL_VORBEHALT = True
+_VORBEHALT_INSIDER = re.compile(
+    r"\b(?:sources? (?:say|says|said|tell|told)|people (?:familiar|with knowledge)|insiders? (?:say|says|said))\b",
+    re.I)
+_VORBEHALT_BERICHT = re.compile(
+    r"\b(?:reportedly|allegedly|says? (?:a |new )?reports?|reports? (?:says?|claims?|finds?)|according to"
+    r"|rumou?r(?:s|ed)?)\b", re.I)
+# ", Bloomberg reports": nur bei Nachrichtenhäusern, deren Meldungen oft eigene Recherchen sind.
+# ", SiliconANGLE reports" oder ", Ticker reports" steht meist nur als Quellenangabe vor
+# Produktstarts und Kursmeldungen, dort wäre "Bericht: " Lärm.
+_VORBEHALT_MEDIUM = re.compile(
+    r",\s+(?:the\s+)?(?:Bloomberg(?: News)?|Reuters|WSJ|Wall Street Journal|FT|Financial Times|(?:The )?Information"
+    r"|CNBC|NYT|New York Times|Nikkei(?: Asia)?|(?:The )?Telegraph|Axios|Semafor|Washington Post|Business Insider"
+    r"|The Verge|Handelsblatt)\s+reports?\b")
+_VORBEHALT_DE_ORIG = re.compile(r"\b(?:offenbar|angeblich|Berichten zufolge|laut)\b", re.I)
+_VORBEHALT_DE = re.compile(
+    r"(offenbar|angeblich|bericht|\blaut\b|\bsoll(?:en|te|ten)?\b|insider|quelle|zufolge|mutma[ßs]|gerücht"
+    r"|geruecht|vermutlich|voraussichtlich|\bwohl\b|dürft|scheint|scheinen|könnt|möglicherweise|womöglich"
+    r"|bestätigt|kreise|heißt es|informiert|\bmeld(?:et|en)\b)", re.I)
+
+
+def _vorbehalt_art(orig):
+    """Welcher Vorbehalt steht im Originaltitel? "" heisst: keiner."""
+    orig = orig or ""
+    if _VORBEHALT_DE_ORIG.search(orig):
+        return "Original"
+    if _VORBEHALT_INSIDER.search(orig):
+        return "Insider"
+    if _VORBEHALT_BERICHT.search(orig) or _VORBEHALT_MEDIUM.search(orig):
+        return "Bericht"
+    return ""
+
+
+def _vorbehalt_ergaenzen(title_de, orig, quelle=""):
+    """Gibt (Titel, Art) zurueck. Art "" heisst: nichts geaendert."""
+    if not TITEL_VORBEHALT or not title_de or not orig:
+        return title_de, ""
+    art = _vorbehalt_art(orig)
+    if not art or _VORBEHALT_DE.search(title_de):
+        return title_de, ""
+    if art == "Original":
+        if quelle in _DEUTSCHE_QUELLEN and "?" not in orig:
+            return orig.strip(), "Original"
+        art = "Bericht"
+    return f"{art}: {title_de}", art
+
+
 def load_summary_cache(base_dir):
     """Laedt summary-cache.json - gespeicherte Uebersetzungen (title_de/summary)
     pro Artikel-Link. Laufzeit-Fix (02.07.26): summarize_news() hat bisher bei
@@ -5449,6 +5506,7 @@ def summarize_news(alle_news, summary_cache=None):
     _paket_nr = 0
     _nachzuegler_gestartet = False
     _uebersetzt = set()
+    _vorbehalt_ergaenzt = []
     while True:
         if _paket_nr >= len(_pakete):
             offen = [gi for gi in pending if gi not in _uebersetzt]
@@ -5489,6 +5547,7 @@ Wichtig:
 - Namen BUCHSTABENGETREU uebernehmen: keinen Buchstaben verdoppeln oder weglassen, an Modell- und Produktnamen KEIN Genitiv-s haengen ("die Architektur von Hy3" statt "Hy3s Architektur"; "Anthropic" bleibt "Anthropic")
 - title_de und summary AUSSCHLIESSLICH auf Deutsch, keine Zeichen aus anderen Schriftsystemen (z.B. chinesische/japanische/koreanische Zeichen) uebernehmen, auch wenn der Original-Titel mehrsprachig ist
 - title_de MUSS ein Aussagesatz sein, KEINE Frage (kein Fragezeichen, keine Frageform wie "Hat X sich...?"). Falls der Original-Titel selbst eine Frage oder reine Spekulation ist, in eine Aussage mit Unsicherheits-Marker umformulieren (z.B. "moeglicherweise", "laut Bericht") statt die Frage zu uebernehmen – das gilt nur fuer die Formulierung, nicht als Grund den Artikel zu verwerfen
+- Vorbehalte aus dem Original-Titel MUESSEN in title_de bleiben. Steht dort "reportedly", "allegedly", "sources say", "says report", "according to", ", Bloomberg reports" oder "offenbar", "angeblich", "laut", "Berichten zufolge", dann gehoert ein Vorbehalt in title_de ("offenbar", "angeblich", "laut Bericht", "laut Insidern", "berichtet Bloomberg"). Eine Behauptung darf nie wie eine bestaetigte Tatsache klingen
 - title_de MUSS GENAU EIN Satz sein (genau EIN Satzzeichen . oder ! am Ende, sonst nichts) – KEIN zweiter Satz mit weiteren Erlaeuterungen ("...ins Auge gefasst. Dies koennte..."). Alles ueber den Kern-Fakt Hinausgehende (Einordnung, Kontext, Vermutungen zur Bedeutung) gehoert in summary, NIEMALS in title_de. Card-Rendering nutzt title_de als feste Kachel-Ueberschrift – ein zweisaetziger Titel sprengt das Layout.
 - Schreibe echte deutsche Umlaute und ß (ä, ö, ü, Ä, Ö, Ü, ß), NIEMALS ae/oe/ue/ss als Ersatz ("für", nicht "fuer")
 - Jede id muss vorkommen (1 bis {len(batch)})
@@ -5715,6 +5774,13 @@ News:
                         # Placeholder-Schutz: falls LLM Beispieltext zurückgibt → Original behalten
                         title_de = raw_title if raw_title and not _is_placeholder(raw_title) \
                                    else alle_news[global_index]["title"]
+                        # 30.11.26: Vorbehalt aus dem Original erhalten (siehe TITEL_VORBEHALT).
+                        if raw_title and not _is_placeholder(raw_title):
+                            title_de, _vb_art = _vorbehalt_ergaenzen(
+                                title_de, alle_news[global_index].get("title", ""),
+                                alle_news[global_index].get("source", ""))
+                            if _vb_art:
+                                _vorbehalt_ergaenzt.append((_vb_art, title_de))
                         result[global_index] = {
                             "title_de": title_de,
                             "summary": _fix_latex_escapes(item.get("summary", ""))
@@ -5756,6 +5822,11 @@ News:
                 logger.warning("Batch %d mit %s fehlgeschlagen: %s",
                                batch_start // batch_size + 1, modell, e)
                 continue
+    if _vorbehalt_ergaenzt:
+        logger.info("Vorbehalt: %d Titel ergaenzt (%s): %s", len(_vorbehalt_ergaenzt),
+                    ", ".join("%s %d" % (a, sum(1 for x, _ in _vorbehalt_ergaenzt if x == a))
+                              for a in ("Bericht", "Insider", "Original")),
+                    "; ".join(tt[:70] for _, tt in _vorbehalt_ergaenzt[:5]))
     return result
 
 # -------------------------
