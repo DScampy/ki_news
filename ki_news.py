@@ -1827,6 +1827,18 @@ MODELLE = [
 ]
 NACHZUEGLER_MAX = 12   # 02.10.26: einzeln aussortierte Artikel bekommen eine zweite Runde (0 = aus)
 
+# 30.11.26 Blindvergleich der Uebersetzung (Daniel: "du darfst das einbauen", Entscheidungsvorlage
+# ENTSCHEIDUNG_301126_Uebersetzung-und-R5.md, Option 3). Heute uebersetzt fast nur das Gratis-Modell
+# nemotron-3-ultra. Ob ein bezahltes Modell besser schreibt, ist nicht gemessen. Darum uebersetzt
+# UEBERSETZUNG_VERGLEICH jedes erfolgreiche Paket im Schatten noch einmal mit demselben Prompt.
+# Seite, Cache und Modell-Bilanz bleiben unberuehrt, beide Fassungen landen nur in VERGLEICH_DATEI.
+# Danach werden sie ohne Modellnamen nebeneinander gelesen (Sprachfehler, Sinnfehler).
+# Endet von selbst nach VERGLEICH_MAX Paaren (etwa 10 neue Titel je Lauf, also rund 2 Tage).
+# Kosten gemini-2.5-flash-lite: etwa 0,06 Cent je Paket. Kill-Switch: UEBERSETZUNG_VERGLEICH = "".
+UEBERSETZUNG_VERGLEICH = "google/gemini-2.5-flash-lite"
+VERGLEICH_DATEI = "uebersetzung_vergleich.json"
+VERGLEICH_MAX = 160
+
 # NEU: Separate Modellliste für Post-Generierung
 # Gemma-4-31b schreibt bessere deutsche Posts als Llama – empirisch aus Logs bestätigt.
 # Reihenfolge bewusst anders als MODELLE: Gemma zuerst, Llama als Fallback.
@@ -5380,6 +5392,116 @@ def update_media_xpost_images(base_dir):
 # -------------------------
 # LLM – Zusammenfassungen (alle News, fuer Dashboard links)
 # -------------------------
+def _vergleich_pfad():
+    return Path(__file__).resolve().parent / VERGLEICH_DATEI
+
+
+def _vergleich_bestand():
+    """Paare aus VERGLEICH_DATEI. Fehlt die Datei: []. Kaputt: None (dann in diesem Lauf kein
+    Vergleich, damit die gesammelten Paare nicht ueberschrieben werden)."""
+    p = _vergleich_pfad()
+    if not p.exists():
+        return []
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return list(d.get("paare") or []) if isinstance(d, dict) else []
+    except Exception as e:
+        logger.warning("Vergleich: %s nicht lesbar (%s), in diesem Lauf kein Vergleich", VERGLEICH_DATEI, e)
+        return None
+
+
+def _vergleich_paket(prompt, batch_indices, alle_news, result, kaputte_ids, modell_a,
+                     item_kaputt, anchor_ok):
+    """Schatten-Uebersetzung eines Pakets mit UEBERSETZUNG_VERGLEICH. Gibt je Artikel ein Paar
+    (Fassung a = Produktion, Fassung b = Vergleich) zurueck. Aendert result und Cache nicht.
+    Fassung b bekommt dieselbe Nacharbeit (LaTeX-Reparatur, Vorbehalt) und dieselben Pruefungen
+    wie die Produktion (item_kaputt, Anker), die Gruende stehen in "fehler"."""
+    import time as _zeit
+    modell_b = UEBERSETZUNG_VERGLEICH
+    t0 = _zeit.time()
+    fehler_b = ""
+    b_items = {}
+    try:
+        nutzlast = {"model": modell_b, "messages": [{"role": "user", "content": prompt}], "max_tokens": 1500}
+        if UEBERSETZUNG_NVIDIA_OHNE_DENKEN and modell_b.startswith("nvidia/"):
+            nutzlast["reasoning"] = {"enabled": False}
+        req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions",
+                                     data=json.dumps(nutzlast).encode(), headers={
+                                         "Authorization": f"Bearer {OPENROUTER_KEY}",
+                                         "Content-Type": "application/json",
+                                         "HTTP-Referer": "https://ki-news.live/",
+                                         "X-Title": "KI News Dashboard"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            roh = json.loads(r.read())
+        antwort = (((roh.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        if not antwort:
+            raise ValueError("leere Antwort")
+        zaun = "`" * 3
+        liste = json.loads(antwort.replace(zaun + "json", "").replace(zaun, "").strip())
+        for it in (liste if isinstance(liste, list) else []):
+            iid = it.get("id") if isinstance(it, dict) else None
+            if isinstance(iid, int) and 1 <= iid <= len(batch_indices) and iid not in b_items:
+                b_items[iid] = it
+    except HTTPError as e:
+        fehler_b = "HTTP %s" % e.code
+    except Exception as e:
+        fehler_b = str(e)[:120]
+    sek = round(_zeit.time() - t0, 1)
+    jetzt = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    paare = []
+    for pos, gi in enumerate(batch_indices, start=1):
+        n = alle_news[gi]
+        a = result.get(gi) or {}
+        a_grund = kaputte_ids.get(pos, "")
+        if not a_grund and (a.get("title_de") or "") == (n.get("title") or ""):
+            a_grund = "nicht uebersetzt"
+        b = {"modell": modell_b, "titel": "", "text": "", "fehler": fehler_b}
+        it = b_items.get(pos)
+        if it is None and not fehler_b:
+            b["fehler"] = "fehlt in der Antwort"
+        elif it is not None:
+            try:
+                t = _fix_latex_escapes(it.get("title_de") or "").strip()
+                if t:
+                    t, _ = _vorbehalt_ergaenzen(t, n.get("title", ""), n.get("source", ""))
+                b["titel"] = t
+                b["text"] = _fix_latex_escapes(it.get("summary") or "").strip()
+                gruende = [g for g in (item_kaputt(dict(it, id=pos)),) if g]
+                if not anchor_ok(it.get("src_title", ""), n.get("title", "")):
+                    gruende.append("Anker")
+                b["fehler"] = ", ".join(gruende)
+            except Exception as e:
+                b["fehler"] = "Pruefung: %s" % str(e)[:80]
+        paare.append({
+            "lauf": jetzt, "link": n.get("link", ""), "quelle": n.get("source", ""),
+            "orig": n.get("title", ""),
+            "a": {"modell": modell_a, "titel": "" if a_grund else a.get("title_de", ""),
+                  "text": "" if a_grund else a.get("summary", ""), "fehler": a_grund},
+            "b": b, "b_sek": sek})
+    return paare
+
+
+def _vergleich_speichern(neu):
+    """Haengt neue Paare an VERGLEICH_DATEI an (hoechstens VERGLEICH_MAX). Wirft nie."""
+    try:
+        alt = _vergleich_bestand()
+        if alt is None:
+            return
+        paare = (alt + neu)[:VERGLEICH_MAX]
+        _vergleich_pfad().write_text(json.dumps({
+            "hinweis": "Schatten-Uebersetzung, nicht auf der Seite. Siehe UEBERSETZUNG_VERGLEICH in ki_news.py.",
+            "modell_b": UEBERSETZUNG_VERGLEICH, "max": VERGLEICH_MAX,
+            "stand": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
+            "paare": paare}, ensure_ascii=False, indent=1), encoding="utf-8")
+        b_fehler = sum(1 for x in neu if x["b"].get("fehler"))
+        sek = [x["b_sek"] for x in neu]
+        logger.info("Vergleich: %d Paare neu (Fassung b %d mit Fehler), %d von %d gesammelt, "
+                    "b im Mittel %.1f s je Paket (%s)", len(neu), b_fehler, len(paare), VERGLEICH_MAX,
+                    sum(sek) / max(1, len(sek)), UEBERSETZUNG_VERGLEICH)
+    except Exception as e:
+        logger.warning("Vergleich: Speichern fehlgeschlagen (%s)", e)
+
+
 def summarize_news(alle_news, summary_cache=None):
     result = {i: {"title_de": n["title"], "summary": ""} for i, n in enumerate(alle_news)}
     if not OPENROUTER_KEY:
@@ -5507,6 +5629,15 @@ def summarize_news(alle_news, summary_cache=None):
     _nachzuegler_gestartet = False
     _uebersetzt = set()
     _vorbehalt_ergaenzt = []
+    # 30.11.26 Blindvergleich (siehe UEBERSETZUNG_VERGLEICH): wie viele Paare fehlen noch.
+    _vgl_neu = []
+    _vgl_frei = None
+    if UEBERSETZUNG_VERGLEICH:
+        _vgl_alt = _vergleich_bestand()
+        if _vgl_alt is not None:
+            _vgl_frei = max(0, VERGLEICH_MAX - len(_vgl_alt))
+            if not _vgl_frei:
+                logger.info("Vergleich: voll (%d Paare), Auswertung steht an, Schalter kann aus", len(_vgl_alt))
     while True:
         if _paket_nr >= len(_pakete):
             offen = [gi for gi in pending if gi not in _uebersetzt]
@@ -5806,6 +5937,16 @@ News:
                                 "title_orig": alle_news[global_index].get("title", ""),
                             }
                     logger.info("Zusammenfassungen Batch %d OK mit %s", batch_start // batch_size + 1, modell)
+                    # 30.11.26 Blindvergleich im Schatten. Eigenes try, damit ein Fehler hier nie
+                    # in das except unten faellt (das wuerde das Paket mit dem naechsten Modell
+                    # neu uebersetzen).
+                    if _vgl_frei and modell != UEBERSETZUNG_VERGLEICH and len(_vgl_neu) < _vgl_frei:
+                        try:
+                            _vgl_neu.extend(_vergleich_paket(prompt, batch_indices, alle_news, result,
+                                                             kaputte_ids, modell, _item_kaputt, _anchor_ok))
+                        except Exception as _vgl_e:
+                            logger.warning("Vergleich: Paket %d uebersprungen (%s)",
+                                           batch_start // batch_size + 1, _vgl_e)
                     _model_note_ok(modell)
                     globals()["_BATCH_OK"][modell] = globals()["_BATCH_OK"].get(modell, 0) + 1
                     break
@@ -5827,6 +5968,8 @@ News:
                     ", ".join("%s %d" % (a, sum(1 for x, _ in _vorbehalt_ergaenzt if x == a))
                               for a in ("Bericht", "Insider", "Original")),
                     "; ".join(tt[:70] for _, tt in _vorbehalt_ergaenzt[:5]))
+    if _vgl_neu:
+        _vergleich_speichern(_vgl_neu)
     return result
 
 # -------------------------
