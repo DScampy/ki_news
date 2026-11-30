@@ -303,6 +303,7 @@ jobs:
         env:
           OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFEAI }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}   # R5 (30.11.26): Entwuerfe zur Freigabe, siehe R5_FREIGABE
         run: python3 recherche_artikel.py 2>&1 | tee -a ki_news.log
         timeout-minutes: 6
         continue-on-error: true

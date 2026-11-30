@@ -31,9 +31,11 @@ Env-Variablen:
   SITE_BASE        (optional) Default https://ki-news.live
 """
 import os
+import re
 import sys
 import json
 import time
+from datetime import datetime, timezone
 import requests
 
 TG_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
@@ -47,6 +49,22 @@ OFFSET_FILE = "insta_telegram_offset.json"
 CARDS_FILE = "cards.json"
 
 CB_PREFIX = "ip:"
+
+# R5 (30.11.26): Freigabe von Recherche-Entwuerfen. recherche_artikel.py schickt je Entwurf antippbare
+# Befehle (/r5ja_<code>, /r5nein_<code>, /r5vielleicht_<code>). Ein Tipp schickt den Befehl als normale
+# Nachricht. Dieses Skript traegt die Wahl in R5_DATEI ein (einziger Schreiber, I5), umgesetzt wird sie
+# im naechsten KI-News-Lauf von recherche_artikel.py. Nur Nachrichten aus TELEGRAM_CHAT_ID zaehlen, denn
+# die Codes stehen im oeffentlichen Register. Kill-Switch: R5_AN = False (Befehle werden ignoriert).
+R5_AN = True
+R5_DATEI = "r5_freigaben.json"
+R5_REGISTER = os.path.join("recherche", "index.json")
+R5_MAX = 300
+R5_RE = re.compile(r"^/r5(ja|nein|vielleicht)_([0-9a-f]{8})(?:@\w+)?$")
+R5_ANTWORT = {
+    "ja": "Notiert: veröffentlichen",
+    "nein": "Notiert: verwerfen",
+    "vielleicht": "Notiert: liegen lassen",
+}
 
 
 def load_offset() -> int:
@@ -99,6 +117,36 @@ def find_card(prefix: str) -> dict | None:
         if prefix == cid or cid.startswith(prefix) or prefix in cid:
             return c
     return None
+
+
+def r5_titel(kurz: str) -> str | None:
+    """Titel des Entwurfs zum Code aus recherche/index.json (nur lesen). None, wenn unbekannt."""
+    try:
+        with open(R5_REGISTER, encoding="utf-8") as f:
+            reg = json.load(f)
+        for slug, e in reg.items():
+            r5 = (e.get("r5") or {}) if isinstance(e, dict) else {}
+            if r5.get("kurz") == kurz or kurz in (r5.get("frueher") or []):
+                return e.get("titel") or slug
+    except Exception as e:
+        print(f"WARN R5-Register: {e.__class__.__name__}")
+    return None
+
+
+def r5_speichern(neu: list) -> None:
+    """Haengt neue Entscheidungen an R5_DATEI an (hoechstens R5_MAX)."""
+    try:
+        with open(R5_DATEI, encoding="utf-8") as f:
+            doc = json.load(f)
+        alt = doc.get("entscheidungen") if isinstance(doc, dict) else []
+    except FileNotFoundError:
+        alt = []
+    if not isinstance(alt, list):
+        alt = []
+    with open(R5_DATEI, "w", encoding="utf-8") as f:
+        json.dump({"hinweis": "Freigaben fuer Recherche-Entwuerfe (R5). Schreiber: check_insta_queue.py, "
+                              "umgesetzt von recherche_artikel.py im naechsten KI-News-Lauf.",
+                   "entscheidungen": (alt + neu)[-R5_MAX:]}, f, ensure_ascii=False, indent=1)
 
 
 def post_card_to_instagram(card: dict) -> str:
@@ -188,6 +236,7 @@ def main() -> None:
 
     highest_id = offset
     processed = 0
+    r5_neu = []
 
     for upd in updates:
         highest_id = max(highest_id, upd.get("update_id", highest_id))
@@ -199,6 +248,26 @@ def main() -> None:
 
         msg = upd.get("message")
         msg_text = msg.get("text") if msg else None
+
+        # R5: Freigabe-Befehl fuer einen Recherche-Entwurf (siehe R5_AN oben)
+        r5 = R5_RE.match(msg_text.strip()) if R5_AN and isinstance(msg_text, str) else None
+        if r5:
+            if str((msg.get("chat") or {}).get("id", "")) != TELEGRAM_CHAT_ID:
+                print("R5: Befehl aus fremdem Chat ignoriert.")
+                continue
+            wahl, kurz = r5.group(1), r5.group(2)
+            titel = r5_titel(kurz)
+            zeit = datetime.fromtimestamp(msg.get("date") or time.time(), timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+            r5_neu.append({"kurz": kurz, "wahl": wahl, "update_id": upd.get("update_id"), "zeit": zeit})
+            print(f"R5: {wahl} fuer Code {kurz} ({'bekannt' if titel else 'nicht im Register'})")
+            if titel:
+                send_message(f"{R5_ANTWORT[wahl]}: »{titel[:150]}«. Der nächste KI-News-Lauf setzt das um "
+                             "und meldet sich hier.")
+            else:
+                send_message(f"Code {kurz} notiert, aber im Register nicht gefunden. Vielleicht wurde der "
+                             "Entwurf inzwischen neu geschrieben, dann kommt die neue Fassung als eigene Nachricht.")
+            continue
+
         if isinstance(msg_text, str) and msg_text.startswith(CB_PREFIX):
             prefix = msg_text[len(CB_PREFIX):]
         else:
@@ -243,6 +312,15 @@ def main() -> None:
         feedback(result[:200])
         processed += 1
 
+    if r5_neu:
+        # Vor dem Offset speichern. Scheitert das, geht der Offset trotzdem weiter: ein verlorener Klick
+        # ist harmloser als ein doppelter Insta-Post beim naechsten Lauf. Daniel bekommt Bescheid.
+        try:
+            r5_speichern(r5_neu)
+            print(f"R5: {len(r5_neu)} Freigabe(n) in {R5_DATEI} notiert.")
+        except Exception as e:
+            print(f"FEHLER R5-Datei: {e.__class__.__name__} {e}")
+            send_message("R5: Deine Freigabe konnte nicht gespeichert werden. Bitte den Befehl noch einmal tippen.")
     save_offset(highest_id)
     print(f"Fertig. {processed} Insta-Post(s) verarbeitet, offset={highest_id}.")
 
