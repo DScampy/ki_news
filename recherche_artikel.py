@@ -43,6 +43,7 @@ Anker (10.11.26, Digg-Fund): Ein veroeffentlichter Artikel haengt an den Quellen
 allen Links seines Clusters. Eine heutige Story braucht 2 gemeinsame Links. Schalter ANKER_ZITIERT.
 
 Einziger Schreiber von recherche/ und artikel/entwurf/recherche-*.html (I5).
+R5 (30.11.26): liest r5_freigaben.json (Schreiber: check_insta_queue.py), siehe R5_FREIGABE.
 Laeuft als eigener Workflow-Schritt nach hersteller_feed.py, continue-on-error (I8).
 Kill-Switch: RECHERCHE_AKTIV = False.
 
@@ -58,6 +59,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -237,6 +239,30 @@ MAX_SCHREIBVERSUCHE = 2
 # Kein Zweitversuch, wenn der Pruefer selbst ausfiel (kein Urteil). Kosten etwa 0,03 bis 0,05 $ je
 # Fall. Log: PRUEFER-ZWEITVERSUCH, Register: pruefer.zweitversuch. Kill-Switch: False.
 PRUEFER_ZWEITVERSUCH = True
+
+# R5 klein, Freigabe per Telegram (30.11.26, Daniel: "du darfst das einbauen", Entscheidungsvorlage
+# ENTSCHEIDUNG_301126_Uebersetzung-und-R5.md, Option 1). Bisher blieben Entwuerfe liegen, die der Pruefer
+# angehalten hatte (50 seit Start, etwa 5 bis 6 je Woche), und niemand sah sie an. Jetzt geht jede neue
+# Entwurfsfassung einmal per Telegram an Daniel: Titel, Anriss, Gruende der Pruefung, Vorschau-Link und
+# drei antippbare Befehle (/r5ja_<code>, /r5nein_<code>, /r5vielleicht_<code>). Ein Tipp schickt den Befehl
+# als normale Nachricht (kein callback_query, siehe check_insta_queue.py). check_insta_queue.py traegt die
+# Wahl in R5_FREIGABEN ein (einziger Schreiber dort), dieser Schritt setzt sie im naechsten Lauf um:
+#   ja: genau diese Fassung wird veroeffentlicht (recherche/<slug>.html, Sitemap, Uebersicht). Wurde der
+#       Entwurf inzwischen neu geschrieben, passiert nichts, die neue Fassung kommt als eigene Nachricht.
+#   nein: Status R5_VERWORFEN. Der Fall wird nicht fortgeschrieben und nicht neu angelegt.
+#   vielleicht: bleibt Entwurf, nur vermerkt.
+# Ja heisst "so veroeffentlichen", nicht "Pruefer aus". Die Seite sagt offen, dass die Pruefung Einwaende
+# hatte (R5_VERMERK). Gesendet wird im Lauf nach dem Entwurf, dann ist die Vorschau schon online. Nur
+# Fassungen ab R5_AB (die 50 alten Entwuerfe kommen nicht), hoechstens R5_MAX_JE_LAUF Nachrichten je Lauf.
+# Register: Feld "r5" je Eintrag (Code, gesendete Fassung, Verlauf). Kill-Switch: R5_FREIGABE = False.
+R5_FREIGABE = True
+R5_AB = "2026-11-30T00:00"
+R5_MAX_JE_LAUF = 3
+R5_FREIGABEN = "r5_freigaben.json"
+R5_VERWORFEN = "verworfen"
+R5_VERMERK = ("Die automatische Prüfung hatte bei diesem Text Einwände. Die Redaktion hat ihn danach gelesen "
+              "und zur Veröffentlichung freigegeben.")
+R5_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip() or "9096438"
 
 VERBOTEN = ["revolutionär", "bahnbrechend", "game-changer", "gamechanger", "disruptiv",
             "paradigmenwechsel", "nie dagewesen", "synergie", "nahtlos", "tiefgreifend",
@@ -610,6 +636,9 @@ def linien_plan(news, linien, releases, register, heute, zug, familie, archiv=()
         if e:
             vergeben.add(slug)
             p["slug"] = slug
+            if e.get("status") == R5_VERWORFEN:
+                p["grund"] = "von Daniel verworfen (R5)"
+                continue
             fv = e.get("fehlversuch") or {}
             if not JE_LAUF and heute in (e.get("datum"), e.get("aktualisiert"), fv.get("datum")):
                 p["grund"] = "heute schon geschrieben"
@@ -1873,6 +1902,200 @@ def oeffentliche_listen(register):
         print(f"[RECHERCHE] neueste.json: {type(e).__name__} {e}")
 
 
+# ── R5: Freigabe per Telegram ────────────────────────────────────────────────
+
+def _r5_kurz(slug, stand):
+    return hashlib.sha1(f"{slug}|{stand}".encode("utf-8")).hexdigest()[:8]
+
+
+def _r5_telegram(text):
+    """Eine Nachricht an Daniel. True nur, wenn Telegram ok meldet. Ohne TELEGRAM_TOKEN (lokal, Test) False.
+    Wirft nie. Der Token steht nie im Log, nur Fehlerart und HTTP-Code."""
+    token = os.environ.get("TELEGRAM_TOKEN", "").strip()
+    if not token:
+        return False
+    try:
+        daten = urllib.parse.urlencode({"chat_id": R5_CHAT_ID, "text": text[:4000],
+                                        "disable_web_page_preview": "true"}).encode()
+        req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=daten)
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read()).get("ok") is True
+    except Exception as e:
+        print(f"[RECHERCHE] R5 Telegram: {type(e).__name__} {getattr(e, 'code', '')}".rstrip())
+        return False
+
+
+def _r5_zeit(stand):
+    try:
+        t = datetime.fromisoformat((stand or "").replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        return t.astimezone(BERLIN).strftime("%d.%m. %H:%M") + " Uhr Berliner Zeit"
+    except ValueError:
+        return stand or ""
+
+
+def r5_nachricht(slug, e, kurz):
+    gruende = [str(g) for g in e.get("gruende") or []]
+    zeilen = ["📝 Recherche-Entwurf wartet auf deine Freigabe", "", e.get("titel") or slug]
+    if e.get("anriss"):
+        zeilen += ["", e["anriss"]]
+    zeilen += ["", "Die Prüfung hat angehalten:" if gruende else "Die Prüfung hat angehalten, ohne Grund im Register."]
+    zeilen += [f"• {g[:300]}" for g in gruende[:4]]
+    if len(gruende) > 4:
+        zeilen.append(f"• und {len(gruende) - 4} weitere")
+    zeilen += ["", f"{e.get('quellen') or 0} Quellen, Stand {_r5_zeit(e.get('stand'))}",
+               f"Vorschau: {SITE}{e.get('pfad') or ''}", "",
+               f"Veröffentlichen: /r5ja_{kurz}",
+               f"Verwerfen: /r5nein_{kurz}",
+               f"Liegen lassen: /r5vielleicht_{kurz}"]
+    return "\n".join(zeilen)
+
+
+def r5_senden(register, jetzt_iso, senden=None):
+    """Neue Entwurfsfassungen (ab R5_AB, aelteste zuerst, hoechstens R5_MAX_JE_LAUF) an Daniel. Vermerkt im
+    Eintrag unter "r5", welche Fassung mit welchem Code ging. True, wenn sich das Register aenderte."""
+    senden = senden or _r5_telegram
+    offen = sorted((e.get("stand"), s) for s, e in register.items()
+                   if isinstance(e, dict) and e.get("status") == "entwurf" and e.get("pfad") and e.get("stand")
+                   and e["stand"][:16] >= R5_AB and (e.get("r5") or {}).get("stand") != e["stand"])
+    geaendert = False
+    for stand, slug in offen[:R5_MAX_JE_LAUF]:
+        e = register[slug]
+        kurz = _r5_kurz(slug, stand)
+        if not senden(r5_nachricht(slug, e, kurz)):
+            print(f"[RECHERCHE] R5: Nachricht zu {slug[:60]} nicht gesendet, der naechste Lauf versucht es wieder")
+            break
+        alt = e.get("r5") or {}
+        frueher = (alt.get("frueher") or []) + ([alt["kurz"]] if alt.get("kurz") else [])
+        e["r5"] = {"kurz": kurz, "stand": stand, "gesendet": jetzt_iso, "frueher": frueher[-10:],
+                   "erledigt": alt.get("erledigt") or [], "verlauf": alt.get("verlauf") or []}
+        geaendert = True
+        print(f"[RECHERCHE] R5: Entwurf zur Freigabe gesendet: {slug[:60]} (Code {kurz})")
+    if len(offen) > R5_MAX_JE_LAUF:
+        print(f"[RECHERCHE] R5: {len(offen) - R5_MAX_JE_LAUF} weitere Entwuerfe warten auf den naechsten Lauf")
+    return geaendert
+
+
+def r5_veroeffentlichen(slug, e, jetzt_iso, heute, base=BASE):
+    """Ja: Aus der Entwurfsseite wird recherche/<slug>.html. Text, Quellen und Bild bleiben, es aendern sich
+    nur robots, canonical, Datum und der Entwurfskasten (wie rendere() mit entwurf=False), dazu R5_VERMERK.
+    ValueError, wenn die Seite nicht so aussieht wie erwartet. Die Entwurfsseite bleibt liegen (noindex)."""
+    seite = (base / (e.get("pfad") or "").lstrip("/")).read_text(encoding="utf-8")
+    alt_robots = '<meta name="robots" content="noindex, nofollow"/>'
+    if seite.count(alt_robots) != 1:
+        raise ValueError("robots-Zeile nicht gefunden")
+    neu = seite.replace(alt_robots, '<meta name="robots" content="index, follow, max-image-preview:large"/>\n'
+                        f'<link rel="canonical" href="{SITE}/recherche/{slug}.html"/>')
+    neu, n = re.subn(r'<div class="entwurf">.*?</ul></div>\n', "", neu, count=1, flags=re.S)
+    if n != 1:
+        raise ValueError("Entwurfskasten nicht gefunden")
+    neu = re.sub(r'"datePublished": "[^"]*"', f'"datePublished": "{jetzt_iso}"', neu, count=1)
+    neu = re.sub(r'"dateModified": "[^"]*"', f'"dateModified": "{jetzt_iso}"', neu, count=1)
+    neu = re.sub(r'<p class="meta"><time datetime="[^"]*">[^<]*</time>',
+                 f'<p class="meta"><time datetime="{heute}">{ms._datum_de(heute)}</time>', neu, count=1)
+    if R5_VERMERK:
+        neu = neu.replace("</article>\n", f'</article>\n<p class="pruefung klein">{html.escape(R5_VERMERK)}</p>\n', 1)
+    ziel = base / "recherche" / f"{slug}.html"
+    ziel.parent.mkdir(exist_ok=True)
+    ms._schreiben_wenn_neu(ziel, neu)
+
+
+def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None):
+    """Liest R5_FREIGABEN (Schreiber: check_insta_queue.py) und setzt jede Wahl genau einmal um (update_id in
+    r5.erledigt). Codes frueherer Fassungen zaehlen auch, dann gilt ja nicht (veraltet), nein schon.
+    Jede Umsetzung meldet sich bei Daniel. True, wenn sich das Register aenderte."""
+    senden = senden or _r5_telegram
+    doc = _lade(base / R5_FREIGABEN, {})
+    liste = doc.get("entscheidungen") if isinstance(doc, dict) else None
+    if not isinstance(liste, list):
+        return False
+    nach_kurz = {}
+    for s, e in register.items():
+        r5 = (e.get("r5") or {}) if isinstance(e, dict) else {}
+        for k in [r5.get("kurz")] + list(r5.get("frueher") or []):
+            if k:
+                nach_kurz.setdefault(k, s)
+    geaendert = False
+    for d in sorted((d for d in liste if isinstance(d, dict) and isinstance(d.get("update_id"), int)),
+                    key=lambda d: d["update_id"]):
+        wahl, kurz, uid = d.get("wahl"), d.get("kurz"), d["update_id"]
+        slug = nach_kurz.get(kurz)
+        if wahl not in ("ja", "nein", "vielleicht") or not slug:
+            continue
+        e = register[slug]
+        r5 = e["r5"]
+        if uid in (r5.get("erledigt") or []):
+            continue
+        titel = (e.get("titel") or slug)[:150]
+        aktuell = r5.get("kurz") == kurz and e.get("stand") == r5.get("stand")
+        if e.get("status") == "veroeffentlicht":
+            ergebnis = "schon veroeffentlicht"
+            text = f"ℹ️ »{titel}« ist schon veröffentlicht, es ändert sich nichts. {SITE}{e.get('pfad') or ''}"
+        elif e.get("status") == R5_VERWORFEN:
+            ergebnis = "schon verworfen"
+            text = f"ℹ️ »{titel}« ist schon verworfen, es ändert sich nichts."
+        elif wahl == "nein":
+            e["status"] = R5_VERWORFEN
+            ergebnis = "verworfen"
+            text = f"🗑️ Verworfen: »{titel}«. Der Fall wird nicht weiter geschrieben."
+        elif wahl == "vielleicht":
+            ergebnis = "bleibt liegen"
+            text = f"⏸️ Bleibt liegen: »{titel}«. Kommt eine neue Fassung, schicke ich sie dir."
+        elif not aktuell:
+            ergebnis = "veraltet"
+            text = (f"⚠️ »{titel}« wurde inzwischen neu geschrieben, darum ist nichts veröffentlicht. "
+                    f"Die neue Fassung kommt als eigene Nachricht, bitte dort entscheiden.")
+        else:
+            try:
+                r5_veroeffentlichen(slug, e, jetzt_iso, heute, base)
+            except Exception as ex:
+                ergebnis = f"Fehler {type(ex).__name__}: {ex}"[:200]
+                text = f"❌ »{titel}« konnte nicht veröffentlicht werden ({type(ex).__name__}). Der Entwurf bleibt."
+            else:
+                e.update(status="veroeffentlicht", pfad=f"/recherche/{slug}.html", datum=heute, stand=jetzt_iso,
+                         gruende=[], freigabe={"wahl": "ja", "zeit": d.get("zeit") or "", "umgesetzt": jetzt_iso,
+                                               "entwurf_stand": r5.get("stand"),
+                                               "gruende_vorher": e.get("gruende") or []})
+                # wie entwurf_fortschreiben: Erscheinungsdatum = heute, "aktualisiert" faellt weg
+                # (sonst "aktualisiert am" in der Uebersicht und doppelt im Tageslimit)
+                e.pop("aktualisiert", None)
+                ergebnis = "veroeffentlicht"
+                text = f"✅ Veröffentlicht: »{titel}«\n{SITE}/recherche/{slug}.html\n(online, sobald dieser Lauf fertig ist)"
+        r5["erledigt"] = ((r5.get("erledigt") or []) + [uid])[-20:]
+        r5["verlauf"] = ((r5.get("verlauf") or []) + [{"wahl": wahl, "kurz": kurz, "zeit": d.get("zeit") or "",
+                                                       "umgesetzt": jetzt_iso, "ergebnis": ergebnis}])[-10:]
+        geaendert = True
+        print(f"[RECHERCHE] R5: {wahl} fuer {slug[:60]} (Code {kurz}) -> {ergebnis}")
+        senden(text)
+    return geaendert
+
+
+def r5_lauf(register, jetzt=None, base=BASE, register_pfad=REGISTER):
+    """Zu Beginn jedes Laufs: erst Daniels Wahl umsetzen, dann neue Entwurfsfassungen senden. Schreibt das
+    Register, wenn sich etwas aenderte. Ein Fehler blockiert nie (I8)."""
+    if not R5_FREIGABE or not register:
+        return False
+    jetzt = jetzt or datetime.now(timezone.utc).replace(microsecond=0)
+    jetzt_iso, heute = jetzt.isoformat(), jetzt.astimezone(BERLIN).strftime("%Y-%m-%d")
+    geaendert = False
+    try:
+        geaendert = r5_anwenden(register, jetzt_iso, heute, base)
+    except Exception as e:
+        print(f"[RECHERCHE] R5 Freigaben: {type(e).__name__} {e}")
+    try:
+        geaendert = r5_senden(register, jetzt_iso) or geaendert
+    except Exception as e:
+        print(f"[RECHERCHE] R5 Senden: {type(e).__name__} {e}")
+    if geaendert:
+        try:
+            register_pfad.parent.mkdir(exist_ok=True)
+            ms._schreiben_wenn_neu(register_pfad, json.dumps(register, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+        except Exception as e:
+            print(f"[RECHERCHE] R5 Register: {type(e).__name__} {e}")
+    return geaendert
+
+
 # ── Ablauf ───────────────────────────────────────────────────────────────────
 
 def erweitere(e, k, artikel, quellen, fehler, bestanden, modell, pinfo, jev_werte, stand, heute, dry_run=False):
@@ -2037,6 +2260,7 @@ def main():
     entities = _lade(BASE / "entities.json", {}).get("entities") or []
     register = _lade(REGISTER, {})
     if not args.dry_run:
+        r5_lauf(register)                # R5: Daniels Freigaben, neue Entwuerfe an Telegram (vor dem Tageslimit)
         seiten_nachziehen(register)
         oeffentliche_listen(register)
     jetzt = datetime.now(timezone.utc).replace(microsecond=0)
