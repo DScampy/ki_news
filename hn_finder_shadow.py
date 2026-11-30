@@ -105,6 +105,26 @@ ZUGANG_AKTIV = True
 ZUGANG_TCO_MIN = 0.2       # og:title der t.co-Seite gegen HN-Titel. Messung 20.11.: passende
                            # Seiten 0,44 bis 0,59, fremde Seiten 0 bis 0,16
 ZUGANG_SUCHE_MIN = 0.5     # Google-News-Treffer fuer einen Zugang (Schatten: SUCHE_MIN 0,3)
+# 30.11.26: Die Zugangssuche liest so viele Google-News-Treffer statt 10. Messung 30.11.: 9 von
+# 10 Suchzugaengen kamen von kleinen Seiten (Superpower Daily, Coinpedia, Ynetnews ...). Mit 30
+# Treffern lag in 2 Faellen ein bekannter Verlag ueber ZUGANG_SUCHE_MIN (Riemann: Business Insider
+# 0,67, Megaspeed: Engadget 0,60). Dieselbe Abfrage, nur mehr Zeilen gelesen. 10 = wie vorher.
+# Nachgespielt mit WEITERE_VERLAGE: 4 von 12 Faellen andere Wahl, alle zu einem bekannten Verlag,
+# kein Zugang mehr oder weniger.
+ZUGANG_SUCHE_TREFFER = 30
+# 30.11.26: t.co-Seite ohne og:site_name bekommt einen lesbaren Namen statt des Hosts (NSA-Zugang
+# vom 20.11. stand als "cnn.com" auf der Seite). Keine Wirkung auf Punkte: SOURCE_PRESTIGE in
+# ki_news.py kennt beide Schreibweisen nicht. False = Host wie vorher.
+ZUGANG_HOST_NAMEN = True
+HOST_NAMEN = {"cnn.com": "CNN", "reuters.com": "Reuters", "bloomberg.com": "Bloomberg",
+              "apnews.com": "AP News", "nytimes.com": "New York Times", "wsj.com": "Wall Street Journal",
+              "ft.com": "Financial Times", "washingtonpost.com": "Washington Post",
+              "theguardian.com": "The Guardian", "bbc.com": "BBC", "bbc.co.uk": "BBC", "cnbc.com": "CNBC",
+              "axios.com": "Axios", "theverge.com": "The Verge", "techcrunch.com": "TechCrunch",
+              "wired.com": "Wired", "arstechnica.com": "Ars Technica", "theinformation.com": "The Information",
+              "businessinsider.com": "Business Insider", "politico.com": "Politico", "semafor.com": "Semafor",
+              "fortune.com": "Fortune", "engadget.com": "Engadget", "theregister.com": "The Register",
+              "npr.org": "NPR", "nbcnews.com": "NBC News", "cbsnews.com": "CBS News", "abcnews.go.com": "ABC News"}
 ZUGANG_MAX_ALTER_H = 72    # HN-Storys erreichen 80 Tweets oft erst 1 bis 2 Tage nach dem Ereignis
 ZUGANG_JE_LAUF = 3
 ZUGANG_JE_TAG = 6          # je UTC-Tag des Feldes "ab"
@@ -140,6 +160,16 @@ BEKANNTE_VERLAGE = ("reuters", "bloomberg", "cnbc", "associated press", "ap news
                     "cbs news", "nbc news", "forbes", "barron", "marketwatch", "siliconangle",
                     "venturebeat", "zdnet", "engadget", "heise", "the decoder", "handelsblatt",
                     "der spiegel", "faz", "sueddeutsche", "süddeutsche", "tagesschau")
+# 30.11.26: zweite Reihe. Geht vor unbekannten Seiten, aber nach BEKANNTE_VERLAGE (Messung 30.11.:
+# in einer Liste haette Futurism statt Business Insider und Yahoo Finance statt Engadget gewonnen).
+# Grosse Verlage, die bisher hinter Sammelseiten wie Coinpedia, KuCoin oder BigGo zurueckfielen.
+# () = wie vorher.
+WEITERE_VERLAGE = ("yahoo finance", "yahoo news", "times of india", "india today", "ndtv",
+                   "hindustan times", "new york post", "usa today", "newsweek", "los angeles times",
+                   "al jazeera", "korea joongang daily", "korea herald", "the next web",
+                   "tom's hardware", "techradar", "gizmodo", "futurism", "bleepingcomputer",
+                   "the record", "dark reading", "cyberscoop", "the hill", "fox business",
+                   "sky news", "the independent", "the telegraph", "golem", "t3n", "zeit online")
 # Wortgleich mit _JEV_FRAGE_EREIGNIS in ki_news.py halten (Entdopplung der Cluster).
 _JEV_FRAGE_EREIGNIS = {
     "type": "noul",
@@ -349,11 +379,12 @@ def _seite(url):
     return ende, code, titel[:200], mehr
 
 
-def _gn_suche(titel, tage=3):
+def _gn_suche(titel, tage=3, anzahl=10):
     """Google-News-RSS mit den Stichworten der Story, Zeitraum `tage` Tage.
     Liefert (Liste (titel, quelle, link, zeit, verlag_url), Status). Der Status lautet "n Treffer",
     "HTTP 429", "Fehler <Art>" oder "keine Suchwoerter", damit ein Fehlschlag nicht wie "keine
-    Quelle" aussieht. zeit (pubDate) und verlag_url (<source url>) braucht Stufe 2."""
+    Quelle" aussieht. zeit (pubDate) und verlag_url (<source url>) braucht Stufe 2. Gelesen werden
+    hoechstens `anzahl` Treffer (Schattensuche 10, Zugangssuche ZUGANG_SUCHE_TREFFER)."""
     q = _suchwoerter(titel)
     if not q:
         return [], "keine Suchwoerter"
@@ -381,7 +412,7 @@ def _gn_suche(titel, tage=3):
         quelle_el = item.find("source")
         verlag_url = (quelle_el.get("url") or "") if quelle_el is not None else ""
         out.append((t, quelle, (item.findtext("link") or "").strip(), zeit, verlag_url))
-        if len(out) >= 10:
+        if len(out) >= anzahl:
             break
     return out, "%d Treffer" % len(out)
 
@@ -507,13 +538,36 @@ def _quelle_suchen(story, detail, links, titel, g, zeit):
 # Stufe 2: Zugaenge (Docstring Schritt 4)
 # ---------------------------------------------------------------------------------------------
 # Diese Seiten sind keine Nachrichtenquelle, auch wenn ein source-Post dorthin verlinkt.
+# 30.11.26: digg.com dazu (Sammelseite, Google News fuehrt sie als Quelle). Gilt seit 30.11. auch
+# fuer Suchtreffer (Host aus <source url>).
 ZUGANG_HOSTS_NEIN = ("youtube.com", "youtu.be", "linkedin.com", "facebook.com", "instagram.com",
-                     "tiktok.com", "reddit.com", "threads.net", "bsky.app", "news.google.com")
+                     "tiktok.com", "reddit.com", "threads.net", "bsky.app", "news.google.com",
+                     "digg.com")
+
+
+def _host_nein(h):
+    return any(h == d or h.endswith("." + d) for d in ZUGANG_HOSTS_NEIN)
 
 
 def _bekannt(name):
+    """Rang des Verlags fuer die Zugangssuche: 2 BEKANNTE_VERLAGE, 1 WEITERE_VERLAGE, 0 sonst."""
     n = str(name or "").lower()
-    return any(re.search(r"\b%s\b" % re.escape(v), n) for v in BEKANNTE_VERLAGE)
+    for rang, liste in ((2, BEKANNTE_VERLAGE), (1, WEITERE_VERLAGE)):
+        if any(re.search(r"\b%s\b" % re.escape(v), n) for v in liste):
+            return rang
+    return 0
+
+
+def _name_aus_host(h):
+    """Lesbarer Quellname fuer einen Host ohne og:site_name: HOST_NAMEN (auch Unterdomains wie
+    edition.cnn.com), sonst der Host ohne "www."."""
+    h = str(h or "").lower()
+    if not ZUGANG_HOST_NAMEN:
+        return h
+    for d, name in HOST_NAMEN.items():
+        if h == d or h.endswith("." + d):
+            return name
+    return h[4:] if h.startswith("www.") else h
 
 
 def _zugang_quelle(b):
@@ -531,16 +585,17 @@ def _zugang_quelle(b):
         h = _host(ende)
         wert = _dice(hn_w, _woerter(og))
         if (code == 200 and og and wert >= ZUGANG_TCO_MIN and mehr.get("zeit") and not _ist_x(ende)
-                and not any(h == d or h.endswith("." + d) for d in ZUGANG_HOSTS_NEIN)
+                and not _host_nein(h)
                 and urllib.parse.urlsplit(ende).path not in ("", "/")):
             return {"link": ende, "titel": og, "text": (mehr.get("text") or "")[:ZUGANG_TEXT_MAX],
-                    "quelle": mehr.get("name") or h, "domain": h, "art": "tco",
+                    "quelle": mehr.get("name") or _name_aus_host(h), "domain": h, "art": "tco",
                     "zeit": mehr.get("zeit"), "wert": wert}, "t.co"
-    treffer, status = _gn_suche(b["s"].get("title"), max(1, ZUGANG_MAX_ALTER_H // 24))
+    treffer, status = _gn_suche(b["s"].get("title"), max(1, ZUGANG_MAX_ALTER_H // 24),
+                                anzahl=ZUGANG_SUCHE_TREFFER)
     kand = []
     for t, q, link, zeit, verlag_url in treffer:
         d = _dice(hn_w, _woerter(t))
-        if d >= ZUGANG_SUCHE_MIN and link and t:
+        if d >= ZUGANG_SUCHE_MIN and link and t and not _host_nein(_host(verlag_url)):
             kand.append((_bekannt(q), d, t, q, link, zeit, verlag_url))
     if not kand:
         return None, status
