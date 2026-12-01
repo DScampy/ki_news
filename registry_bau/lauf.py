@@ -12,10 +12,9 @@ Registry-Panel in Archiv.html liest.
 
 Ablauf:
 
-    1. modelle.json   nur wenn es fehlt oder aelter als eine Woche ist.
-                      Modelllisten aendern sich in Tagen nicht, und der
-                      Generator haengt an OpenRouter -- taeglich waere das
-                      eine unnoetige Abhaengigkeit im kritischen Pfad.
+    1. modelle.json   seit 01.12.26 bei jedem Lauf (MODELLE_JE_LAUF), vorher
+                      nur wenn es fehlte oder aelter als ein Tag war.
+                      Scheitert der Abruf, bleibt die alte Liste stehen.
     2. Zuordnung      deterministisch, kein Modellaufruf, Sekunden.
     3. Facetten       der Judge. Teuer, deshalb streng inkrementell:
                       was in out/facetten.json steht, wird uebersprungen.
@@ -58,6 +57,15 @@ if HIER not in sys.path:
 # weil die Liste vom 20.08. stammte und noch nicht "eine Woche alt" war.
 # Kosten der Senkung: ein zusaetzlicher OpenRouter-Abruf pro Tag.
 MODELLE_MAX_ALTER_TAGE = 1
+
+# 01.12.26: Modellliste bei jedem Lauf neu holen, das Alter zaehlt dann nicht mehr. OpenRouter listet
+# Modelle oft Stunden bis Tage nach ihrem "created"-Datum: Ling 3.2 Air (created 25.11.) erschien am
+# 30.11. zwischen 16:41 und 19:22 UTC, Step 5 (created 30.11. 06:15) erst zwischen 16:07 und 16:23 UTC. Die
+# Liste war von 16:07, beide fehlten bis zum naechsten Tagesabruf im Modellkatalog, und der
+# Qualitaetswaechter meldete sie. Kosten: vier oeffentliche Abrufe je Lauf, wenige Sekunden. Scheitert
+# der Abruf, bleibt die alte Liste stehen (siehe registry_schritt). Kill-Switch: MODELLE_JE_LAUF =
+# False, dann gilt wieder MODELLE_MAX_ALTER_TAGE.
+MODELLE_JE_LAUF = True
 
 # Artikel je Lauf fuer den Judge, in Batches zu acht.
 #
@@ -145,7 +153,7 @@ def registry_schritt(repo, logger, judge_limit=JUDGE_LIMIT,
     # ── 1. Modellliste ────────────────────────────────────────────────────
     alter = _alter_tage(modelle)
     if modelle_erneuern is None:
-        modelle_erneuern = alter is None or alter > MODELLE_MAX_ALTER_TAGE
+        modelle_erneuern = MODELLE_JE_LAUF or alter is None or alter > MODELLE_MAX_ALTER_TAGE
         # 28.09.26: neue Hersteller-Meldung seit dem letzten Generatorlauf -> sofort
         # neu bauen statt bis zu einen Tag zu warten (Zweitquelle modelle_meldungen.json).
         if not modelle_erneuern and alter is not None:
