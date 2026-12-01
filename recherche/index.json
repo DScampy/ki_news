@@ -2153,105 +2153,113 @@
  },
  "anthropic-paper-betrifft-gitterkryptografie-gegen-quantencomputer": {
   "aktualisiert": "2026-12-01",
-  "anriss": "Nach Tagen voller Gerüchte hat Anthropic theoretische Papers zu Gitterkryptografie vorgelegt. Laut Anthropic hat das keine praktischen Folgen für heutige Sicherheitssysteme.",
+  "anriss": "Die Papers zeigen einen theoretischen Quantenangriff auf ML-KEM und ML-DSA, der nur bei sehr großen Schlüsselgrößen schneller ist. Anthropic sieht keine praktische Bedrohung für heutige Systeme.",
   "artikel": {
    "absaetze": [
     {
      "quellen": [
-      6
-     ],
-     "text": "Anthropic hat vier theoretische Papers zur Gitterkryptografie veröffentlicht, gefunden mit unveröffentlichten Claude-Modellen. Das Hauptergebnis ist laut Anthropic ein Algorithmus, der Probleme hinter ML-KEM und ML-DSA auf Quantencomputern asymptotisch schneller löst als bisher bekannte Methoden. Das gelte aber nur für sehr große Schlüssellängen. Bei realistischen Größen sei die Methode weiterhin dramatisch langsamer als bestehende Verfahren. Eine praktische Bedrohung habe man nicht gefunden."
-    },
-    {
-     "quellen": [
-      6,
+      4,
       5
      ],
-     "text": "Anthropic schreibt, ML-KEM und ML-DSA gehörten weiterhin zu den stärksten verfügbaren Public-Key-Verfahren. Das Ergebnis senke aber das langfristige Vertrauen in strukturierte Gitter, auf denen beide Verfahren beruhen. Die drei übrigen Papers erhöhten dagegen das Vertrauen in unstrukturierte Gitter. Die Ergebnisse gingen vorab im Entwurf an externe Kryptografen und die US-Regierung. Das Wall Street Journal fasst es so zusammen, dass quantenresistente Standards weniger robust seien als erhofft."
-    },
-    {
-     "quellen": [
-      7,
-      10
-     ],
-     "text": "Die Gruppe dieser Kryptografen, die Cryptography Incident Review Group (CIRG), veröffentlichte am Montag ihre Stellungnahme. Demnach zeigte Anthropic einigen Mitgliedern am 16. November mathematische Ergebnisse zur Post-Quanten-Kryptografie. Diese blieben weit hinter einer Gefährdung der aktuellen NIST-Standards zurück. Die Branche solle den Wechsel zur Post-Quanten-Kryptografie fortsetzen. KI-Labore sollten mit der Kryptografie-Gemeinde zusammenarbeiten und offenlegen, was sie versucht haben und welche Systeme standhielten. Andrew Curran nennt dagegen auf X den 17. November als Datum der Präsentation am MIT, die Quellen widersprechen sich also."
-    },
-    {
-     "quellen": [
-      2,
-      3,
-      7
-     ],
-     "text": "Zuvor hatten tagelang Gerüchte kursiert. Scott Aaronson (Informatiker) schrieb, er sei nahezu sicher, dass KI-Labore bereits Durchbrüche erzielt hätten. Nature konkretisierte, ein Algorithmus zur Primfaktorzerlegung könne RSA infrage stellen, konnte das aber nicht bestätigen. Am Freitag erklärte Aaronson, der Durchbruch betreffe die theoretische Kryptanalyse und gefährde bestehende Systeme nicht unmittelbar. Die CIRG mit 21 Experten wurde am Sonntag bekannt. Steve Weis (Anthropic-Ingenieur) teilte den Link, später betonte er, die Gruppe habe mit Anthropic nichts zu tun."
+     "text": "Anthropic hat am Montagabend vier theoretische Papers zur Gitterkryptografie veröffentlicht. Ein Ergebnis zeigt einen Algorithmus, der auf Quantencomputern einige der mathematischen Probleme hinter den Post-Quanten-Standards ML-KEM und ML-DSA asymptotisch schneller löst als bisher bekannte Methoden. Das gilt jedoch nur für sehr große Schlüsselgrößen, die in der Praxis nicht verwendet werden. Für reale Schlüsselgrößen sei die Methode weiterhin deutlich langsamer als bestehende Verfahren. Anthropic testete, ob sich das Ergebnis zu einer praktischen Bedrohung ausweiten lässt, was nicht gelang. Das Unternehmen senkt dennoch sein langfristiges Vertrauen in strukturierte Gitter, sieht aber keine praktische Bedrohung für heutige Post-Quanten-Standards."
     },
     {
      "quellen": [
       1,
-      4,
-      9
+      2,
+      5
      ],
-     "text": "Elon Musk behauptete, er habe gehört, Anthropic habe 2048-Bit-RSA geknackt. Nadim Kobeissi (Kryptograf) widersprach: Das Ergebnis betreffe RSA nicht und sei nach seiner Darstellung allein durch Prompting von Claude entstanden. Der Titel des Papers nennt quasi-polynomielle Quantenalgorithmen für Gitter kleinen Rangs. Martin Albrecht (Professor für Kryptografie, King's College London) sagte, Laien müssten sich nicht sorgen. Das Ergebnis zeige aber, dass die Härte dieser Probleme weniger gut verstanden sei als gedacht."
+     "text": "Die Veröffentlichung folgt auf eine Woche voller Gerüchte. Am Sonntag wurde die Gründung der Cryptography Incident Review Group (CIRG) bekannt, einem Zusammenschluss von 21 Kryptografieexperten aus Wissenschaft und Industrie, darunter Forscher der Stanford University, des Massachusetts Institute of Technology (MIT), der Johns Hopkins University und von IBM Research. Die Gruppe will neue Erkenntnisse über die Angreifbarkeit kryptografischer Verfahren bewerten und dazu beraten, wie Angriffsmöglichkeiten offengelegt und Betroffene informiert werden können. Eine erste Stellungnahme war angekündigt, stand aber zunächst aus. Die Gründung erfolgte, nachdem tagelang Gerüchte über unveröffentlichte KI-Durchbrüche in der Kryptoanalyse kursiert hatten. Ob ein direkter Zusammenhang besteht, ist unklar."
+    },
+    {
+     "quellen": [
+      1,
+      2,
+      5
+     ],
+     "text": "Auftrieb erhielten die Spekulationen durch Blogbeiträge des Informatikers Scott Aaronson. Er schrieb, er habe konkrete Informationen über einen bedeutenden Durchbruch in der theoretischen Kryptoanalyse, den KI-Labore in Kürze veröffentlichen würden. Dieser stelle jedoch keine unmittelbare Gefahr für bestehende Kryptosysteme dar. Weitergehende Gerüchte könne er nicht bestätigen. Nature griff die Debatte auf und konkretisierte die Gerüchte unter Berufung auf mehrere Forscher. Eines davon besagte, dass KI-Labore einen Algorithmus zur effizienten Primfaktorzerlegung großer Zahlen entdeckt hätten, was das weitverbreitete RSA-Verfahren infrage stellen würde. Bestätigen konnte Nature diese Gerüchte nicht."
+    },
+    {
+     "quellen": [
+      2,
+      3
+     ],
+     "text": "Der Kryptografie-Forscher Nadim Kobeissi schrieb auf X, er habe eine Kopie des Ergebnisses erhalten. Es sei sehr relevant, betreffe aber nicht RSA und gefährde nach seiner Einschätzung auch nicht große Kryptowährungen wie Bitcoin oder Ethereum. Der Sicherheitsforscher Jack Cable veröffentlichte den Titel des Papers, der auf gitterbasierte Verfahren wie ML-KEM, Falcon und ML-DSA hindeutet. Diese sollen RSA langfristig ablösen und auch gegen Angriffe von Quantencomputern schützen. Laut dem Paper sind diese drei Verfahren gegen einen Angreifer mit Quantencomputer verwundbar. Solche Quantencomputer existieren allerdings bisher nicht. Gegen heutige Angreifer bleiben alle gängigen Verschlüsselungsverfahren laut Cable vorerst sicher."
+    },
+    {
+     "quellen": [
+      5
+     ],
+     "text": "Die CIRG veröffentlichte am Montag eine Stellungnahme. Darin heißt es, Anthropic habe am 16. November einige Mitglieder der Gruppe mathematische Ergebnisse zur Post-Quanten-Kryptografie gezeigt. Die Ergebnisse fielen derzeit weit hinter einer Kompromittierung der aktuellen NIST-Standards zurück. Die Industrie solle die Umstellung auf Post-Quanten-Kryptografie fortsetzen. Die Gruppe forderte KI-Labore auf, mit der Kryptografie-Community zusammenzuarbeiten, um aktuelle und zukünftige Systeme zu testen und transparent über ihre Forschung zu berichten, einschließlich dessen, was sie versucht haben, welche Systeme Angriffen widerstanden und wie viel Aufwand sie betrieben haben."
     },
     {
      "quellen": [
       3,
       9
      ],
-     "text": "Offen ist, ob das Ergebnis über die Theorie hinaus Bedeutung gewinnt. Ein Quantencomputer, der solche Angriffe ausführen kann, existiert bisher nicht. Betreiber von ML-KEM müssten bei einer Bestätigung langfristig andere Wege der Absicherung planen. Das kostet Zeit und Geld."
+     "text": "Was offen bleibt: Ob das Ergebnis reproduzierbar ist und ob es theoretisch oder praktisch relevant wird. Drei mit der Sache vertraute Personen sagten Reuters, Anthropic plane eine Ankündigung zur Sicherheit von Post-Quanten-Verschlüsselung. Viel hänge davon ab, ob der Fund reproduzierbar sei und ob er theoretisch oder praktisch sei. Martin Albrecht, Professor für Kryptografie am King's College London, sagte, für Laien gebe es nichts, worüber sie sich sofort Sorgen machen müssten. Das Ergebnis wäre nur mit einem funktionierenden codebrechenden Quantencomputer relevant. Es gebe das Signal, dass die Härte dieser Probleme nicht so gut verstanden werde wie gedacht."
     }
    ],
-   "anriss": "Nach Tagen voller Gerüchte hat Anthropic theoretische Papers zu Gitterkryptografie vorgelegt. Laut Anthropic hat das keine praktischen Folgen für heutige Sicherheitssysteme.",
+   "anriss": "Die Papers zeigen einen theoretischen Quantenangriff auf ML-KEM und ML-DSA, der nur bei sehr großen Schlüsselgrößen schneller ist. Anthropic sieht keine praktische Bedrohung für heutige Systeme.",
    "blick": [],
    "tags": [
     "Anthropic",
     "Kryptografie",
     "Post-Quanten"
    ],
-   "titel": "Anthropic veröffentlicht Gitterkryptografie-Papers, RSA bleibt unberührt"
+   "titel": "Anthropic veröffentlicht vier Gitterkryptografie-Papers nach Gerüchten"
   },
   "datum": "2026-11-30",
   "gruende": [
-   "Prüfer: Absatz 6: Das kostet Zeit und Geld: Diese Information steht nicht in den Belegen dieses Absatzes (sie stammt aus Beleg [9], der für P6 nicht aufgeführt ist)."
+   "Prüfer: Absatz 4: Laut dem Paper sind diese drei Verfahren gegen einen Angreifer mit Quantencomputer verwundbar: Der Beleg schränkt ein mit 'sofern man es anhand des Titels vermuten kann' und stellt dies nicht als gesi"
   ],
   "jev": [
-   0.85,
    0.68,
+   0.33,
    0.9,
-   0.87,
-   0.93,
-   0.28,
-   0.34,
-   0.8,
-   0.94,
-   0.44,
-   0.16,
-   0.06,
-   0.95,
-   0.17,
-   0.93,
-   0.92,
-   0.95,
-   0.92,
-   0.44,
-   0.96,
-   0.91,
-   0.77,
-   0.87,
-   0.9,
-   0.24,
-   0.86,
+   0.27,
    0.82,
+   0.17,
+   0.22,
+   0.39,
    0.9,
+   0.7,
+   0.93,
+   0.96,
+   0.93,
+   0.91,
+   0.98,
+   0.8,
+   0.88,
+   0.92,
    0.95,
-   0.9,
-   0.74,
+   0.91,
+   0.92,
+   0.97,
+   0.97,
+   0.92,
+   0.79,
+   0.79,
+   0.52,
+   0.97,
+   0.93,
    0.94,
-   0.54,
-   0.51
+   0.95,
+   0.92,
+   0.96,
+   0.93,
+   0.85,
+   0.89,
+   0.93,
+   0.87,
+   0.95,
+   0.94
   ],
   "linie": "8a1b6089",
   "links": [
+   "https://news.google.com/rss/articles/CBMihAFBVV95cUxNNUtOWnhfMVl3alhCOGVFNHM1YV9jQWxsSTZ4NnVsNHFHM3EwcHFRZ294YTBJYjFkZ2RzV2FjbXFvRGZwVWM5TFV2OVJwbE95Z3RSbERjREZFLTE1bDVSbzlNN0FWaUVBSGFrN0ZTQTFnSW93aEc0c190bGZ2bl93MTNZVjk?oc=5",
    "https://news.google.com/rss/articles/CBMikgFBVV95cUxQUHlfaVMzd2s4Wmtydl9EbVA5TXRlS1NmdlBvdUtYWENQWm12b3dpMVVHNnhmOGlvU01ueVdXNlJET25EY2hBWHFXMV9jRlh3ZnFhSmowLXVibzlyTFFaSnpqLVQ3R21YUUVOQ1Y2eGxUR0QzSTdTV3p5LUpuRk1qeG1jRmoyajdVOHlPVGo3ZlJVdw?oc=5",
+   "https://news.google.com/rss/articles/CBMirwFBVV95cUxNeG1wbER1NkpHeHpqR25WQ2tHWVRaN1NKbnE4UkI1ZVY5WVdJYnZRNDFpRVk3RkJnWDJqdFdvQUlvSEg4TDdjYzN5UzJnUXhZNllNaUlDekNFR19MWU5kSXBqay1DbW12NDRGV05WcnhrUkpVX0M3OE0za1o3OXVNTThud2ltcEtocG9VX2FXSFlubnlBb1IteThtYWZvNFR2eU5TQnFNU2tuZDZjWGlV?oc=5",
    "https://news.google.com/rss/articles/CBMixAFBVV95cUxNT2QwZ1FEYWhpWEk5VmNPSGpxRTl5NWFmLTZhT2lVd3ptZ1BKZms3YTJBeUVqLWJNeXZfVktHOERZMkltaE9jTEpFbWhxZ2VaYVVFSmlFdTR1MTBCWjFjRmpzTWhKR2gtLXlZbkFheDNSNWVwU1o0TXE2OU1RVjFUenVEZFJWTFZzSGxOZk1YdUlFTjdpUV8zOHNpcUR1MWVUdzdMOXhiRmFSNWxaRFZEbnFkUGpGZm5Xd1JfLUYzeVd4QzJP?oc=5",
    "https://the-decoder.de/claude-soll-laut-kryptografie-forscher-eigenstaendig-schwachstelle-in-gitterbasierten-verschluesselungsverfahren-entdeckt-haben/",
    "https://tickernews.co/elon-musks-rumours-about-ai-lab-cracking-rsa-2048-remain-unproven/",
@@ -2262,16 +2270,18 @@
    "https://x.com/AnthropicAI/status/2127538548119339339"
   ],
   "medien": [
-   "WCCFtech",
    "Heise",
    "The Decoder",
    "Wired",
-   "WSJ AI",
    "AlignedNews",
-   "The Verge"
+   "The Verge",
+   "Bloomberg AI",
+   "FT AI"
   ],
   "medien_linie": [
    "AlignedNews",
+   "Bloomberg AI",
+   "FT AI",
    "Heise",
    "The Decoder",
    "The Verge",
@@ -2280,40 +2290,50 @@
    "WSJ AI",
    "Wired"
   ],
-  "modell": "anthropic/claude-sonnet-5.5",
+  "modell": "deepseek/deepseek-v4.1-flash",
   "pfad": "/artikel/entwurf/recherche-anthropic-paper-betrifft-gitterkryptografie-gegen-quantencomputer.html",
   "pruefer": {
    "ausfaelle": [],
-   "kosten": 0.00803625,
+   "kosten": 0.00780675,
    "modell": "google/gemini-3.8-flash",
-   "sekunden": 4.2
+   "sekunden": 4.3,
+   "zweitversuch": {
+    "behalten": "deepseek/deepseek-v4.1-flash",
+    "bestanden": false,
+    "erst": "deepseek/deepseek-v4.1-flash",
+    "erst_funde": [
+     "Prüfer: Absatz 4: Laut dem Paper sind diese drei Verfahren gegen einen Angreifer mit Quantencomputer verwundbar: Der Beleg schränkt ein mit 'sofern man es anhand des Titels vermuten kann' und stellt dies nicht als gesi"
+    ]
+   }
   },
   "pruefung": 7,
   "quellen": 10,
   "quellen_links": [
-   "https://wccftech.com/elon-musk-said-he-heard-anthropic-cracked-2048-bit-rsa-encryption-but-the-upcoming-papers-leaked-title-suggests-otherwise/",
    "https://www.heise.de/news/KI-und-Kryptografie-Geruechte-um-geknackte-Verschluesselung-11542342.html?wt_mc=rss.red.ho.ho.rdf.beitrag.beitrag",
    "https://the-decoder.de/claude-soll-laut-kryptografie-forscher-eigenstaendig-schwachstelle-in-gitterbasierten-verschluesselungsverfahren-entdeckt-haben/",
    "https://www.wired.com/story/anthropic-lattice-post-quantum-encryption-research/",
-   "https://news.google.com/rss/articles/CBMixAFBVV95cUxNT2QwZ1FEYWhpWEk5VmNPSGpxRTl5NWFmLTZhT2lVd3ptZ1BKZms3YTJBeUVqLWJNeXZfVktHOERZMkltaE9jTEpFbWhxZ2VaYVVFSmlFdTR1MTBCWjFjRmpzTWhKR2gtLXlZbkFheDNSNWVwU1o0TXE2OU1RVjFUenVEZFJWTFZzSGxOZk1YdUlFTjdpUV8zOHNpcUR1MWVUdzdMOXhiRmFSNWxaRFZEbnFkUGpGZm5Xd1JfLUYzeVd4QzJP?oc=5",
    "https://x.com/AnthropicAI/status/2127538548119339339",
    "https://www.theverge.com/ai-artificial-intelligence/1047388/a-mystery-cybersecurity-paper-is-sowing-panic-in-the-ai-world",
+   "https://news.google.com/rss/articles/CBMirwFBVV95cUxNeG1wbER1NkpHeHpqR25WQ2tHWVRaN1NKbnE4UkI1ZVY5WVdJYnZRNDFpRVk3RkJnWDJqdFdvQUlvSEg4TDdjYzN5UzJnUXhZNllNaUlDekNFR19MWU5kSXBqay1DbW12NDRGV05WcnhrUkpVX0M3OE0za1o3OXVNTThud2ltcEtocG9VX2FXSFlubnlBb1IteThtYWZvNFR2eU5TQnFNU2tuZDZjWGlV?oc=5",
+   "https://news.google.com/rss/articles/CBMihAFBVV95cUxNNUtOWnhfMVl3alhCOGVFNHM1YV9jQWxsSTZ4NnVsNHFHM3EwcHFRZ294YTBJYjFkZ2RzV2FjbXFvRGZwVWM5TFV2OVJwbE95Z3RSbERjREZFLTE1bDVSbzlNN0FWaUVBSGFrN0ZTQTFnSW93aEc0c190bGZ2bl93MTNZVjk?oc=5",
    "https://github.com/zkpstandard/latticefrontier",
    "https://clashreport.com/world/articles/anthropic-post-quantum-encryption-ml-kem-c1stqwmyp1/",
    "https://x.com/AndrewCurran_/status/2127127873802911864"
   ],
   "r5": {
    "erledigt": [],
-   "frueher": [],
-   "gesendet": "2026-12-01T01:10:38+00:00",
-   "kurz": "9e0d3043",
-   "stand": "2026-11-30T19:09:30+00:00",
+   "frueher": [
+    "9e0d3043"
+   ],
+   "gesendet": "2026-12-01T04:09:45+00:00",
+   "kurz": "46dc4ced",
+   "stand": "2026-12-01T01:10:38+00:00",
    "verlauf": []
   },
-  "stand": "2026-12-01T01:10:38+00:00",
+  "stand": "2026-12-01T04:09:46+00:00",
   "status": "entwurf",
   "story_id": "Linie 8a1b6089",
-  "titel": "Anthropic veröffentlicht Gitterkryptografie-Papers, RSA bleibt unberührt",
+  "titel": "Anthropic veröffentlicht vier Gitterkryptografie-Papers nach Gerüchten",
   "versionen": [
    {
     "aktualisiert": null,
@@ -2391,10 +2411,89 @@
     "quellen": 8,
     "status": "entwurf",
     "titel": "Anthropic-Paper betrifft Gitterkryptografie gegen Quantencomputer, nicht RSA-2048"
+   },
+   {
+    "aktualisiert": "2026-12-01",
+    "anriss": "Nach Tagen voller Gerüchte hat Anthropic theoretische Papers zu Gitterkryptografie vorgelegt. Laut Anthropic hat das keine praktischen Folgen für heutige Sicherheitssysteme.",
+    "artikel": {
+     "absaetze": [
+      {
+       "quellen": [
+        6
+       ],
+       "text": "Anthropic hat vier theoretische Papers zur Gitterkryptografie veröffentlicht, gefunden mit unveröffentlichten Claude-Modellen. Das Hauptergebnis ist laut Anthropic ein Algorithmus, der Probleme hinter ML-KEM und ML-DSA auf Quantencomputern asymptotisch schneller löst als bisher bekannte Methoden. Das gelte aber nur für sehr große Schlüssellängen. Bei realistischen Größen sei die Methode weiterhin dramatisch langsamer als bestehende Verfahren. Eine praktische Bedrohung habe man nicht gefunden."
+      },
+      {
+       "quellen": [
+        6,
+        5
+       ],
+       "text": "Anthropic schreibt, ML-KEM und ML-DSA gehörten weiterhin zu den stärksten verfügbaren Public-Key-Verfahren. Das Ergebnis senke aber das langfristige Vertrauen in strukturierte Gitter, auf denen beide Verfahren beruhen. Die drei übrigen Papers erhöhten dagegen das Vertrauen in unstrukturierte Gitter. Die Ergebnisse gingen vorab im Entwurf an externe Kryptografen und die US-Regierung. Das Wall Street Journal fasst es so zusammen, dass quantenresistente Standards weniger robust seien als erhofft."
+      },
+      {
+       "quellen": [
+        7,
+        10
+       ],
+       "text": "Die Gruppe dieser Kryptografen, die Cryptography Incident Review Group (CIRG), veröffentlichte am Montag ihre Stellungnahme. Demnach zeigte Anthropic einigen Mitgliedern am 16. November mathematische Ergebnisse zur Post-Quanten-Kryptografie. Diese blieben weit hinter einer Gefährdung der aktuellen NIST-Standards zurück. Die Branche solle den Wechsel zur Post-Quanten-Kryptografie fortsetzen. KI-Labore sollten mit der Kryptografie-Gemeinde zusammenarbeiten und offenlegen, was sie versucht haben und welche Systeme standhielten. Andrew Curran nennt dagegen auf X den 17. November als Datum der Präsentation am MIT, die Quellen widersprechen sich also."
+      },
+      {
+       "quellen": [
+        2,
+        3,
+        7
+       ],
+       "text": "Zuvor hatten tagelang Gerüchte kursiert. Scott Aaronson (Informatiker) schrieb, er sei nahezu sicher, dass KI-Labore bereits Durchbrüche erzielt hätten. Nature konkretisierte, ein Algorithmus zur Primfaktorzerlegung könne RSA infrage stellen, konnte das aber nicht bestätigen. Am Freitag erklärte Aaronson, der Durchbruch betreffe die theoretische Kryptanalyse und gefährde bestehende Systeme nicht unmittelbar. Die CIRG mit 21 Experten wurde am Sonntag bekannt. Steve Weis (Anthropic-Ingenieur) teilte den Link, später betonte er, die Gruppe habe mit Anthropic nichts zu tun."
+      },
+      {
+       "quellen": [
+        1,
+        4,
+        9
+       ],
+       "text": "Elon Musk behauptete, er habe gehört, Anthropic habe 2048-Bit-RSA geknackt. Nadim Kobeissi (Kryptograf) widersprach: Das Ergebnis betreffe RSA nicht und sei nach seiner Darstellung allein durch Prompting von Claude entstanden. Der Titel des Papers nennt quasi-polynomielle Quantenalgorithmen für Gitter kleinen Rangs. Martin Albrecht (Professor für Kryptografie, King's College London) sagte, Laien müssten sich nicht sorgen. Das Ergebnis zeige aber, dass die Härte dieser Probleme weniger gut verstanden sei als gedacht."
+      },
+      {
+       "quellen": [
+        3,
+        9
+       ],
+       "text": "Offen ist, ob das Ergebnis über die Theorie hinaus Bedeutung gewinnt. Ein Quantencomputer, der solche Angriffe ausführen kann, existiert bisher nicht. Betreiber von ML-KEM müssten bei einer Bestätigung langfristig andere Wege der Absicherung planen. Das kostet Zeit und Geld."
+      }
+     ],
+     "anriss": "Nach Tagen voller Gerüchte hat Anthropic theoretische Papers zu Gitterkryptografie vorgelegt. Laut Anthropic hat das keine praktischen Folgen für heutige Sicherheitssysteme.",
+     "blick": [],
+     "tags": [
+      "Anthropic",
+      "Kryptografie",
+      "Post-Quanten"
+     ],
+     "titel": "Anthropic veröffentlicht Gitterkryptografie-Papers, RSA bleibt unberührt"
+    },
+    "datum": "2026-11-30",
+    "gruende": [
+     "Prüfer: Absatz 6: Das kostet Zeit und Geld: Diese Information steht nicht in den Belegen dieses Absatzes (sie stammt aus Beleg [9], der für P6 nicht aufgeführt ist)."
+    ],
+    "links": [
+     "https://news.google.com/rss/articles/CBMikgFBVV95cUxQUHlfaVMzd2s4Wmtydl9EbVA5TXRlS1NmdlBvdUtYWENQWm12b3dpMVVHNnhmOGlvU01ueVdXNlJET25EY2hBWHFXMV9jRlh3ZnFhSmowLXVibzlyTFFaSnpqLVQ3R21YUUVOQ1Y2eGxUR0QzSTdTV3p5LUpuRk1qeG1jRmoyajdVOHlPVGo3ZlJVdw?oc=5",
+     "https://news.google.com/rss/articles/CBMixAFBVV95cUxNT2QwZ1FEYWhpWEk5VmNPSGpxRTl5NWFmLTZhT2lVd3ptZ1BKZms3YTJBeUVqLWJNeXZfVktHOERZMkltaE9jTEpFbWhxZ2VaYVVFSmlFdTR1MTBCWjFjRmpzTWhKR2gtLXlZbkFheDNSNWVwU1o0TXE2OU1RVjFUenVEZFJWTFZzSGxOZk1YdUlFTjdpUV8zOHNpcUR1MWVUdzdMOXhiRmFSNWxaRFZEbnFkUGpGZm5Xd1JfLUYzeVd4QzJP?oc=5",
+     "https://the-decoder.de/claude-soll-laut-kryptografie-forscher-eigenstaendig-schwachstelle-in-gitterbasierten-verschluesselungsverfahren-entdeckt-haben/",
+     "https://tickernews.co/elon-musks-rumours-about-ai-lab-cracking-rsa-2048-remain-unproven/",
+     "https://wccftech.com/elon-musk-said-he-heard-anthropic-cracked-2048-bit-rsa-encryption-but-the-upcoming-papers-leaked-title-suggests-otherwise/",
+     "https://www.heise.de/news/KI-und-Kryptografie-Geruechte-um-geknackte-Verschluesselung-11542342.html?wt_mc=rss.red.ho.ho.rdf.beitrag.beitrag",
+     "https://www.theverge.com/ai-artificial-intelligence/1047388/a-mystery-cybersecurity-paper-is-sowing-panic-in-the-ai-world",
+     "https://www.wired.com/story/anthropic-lattice-post-quantum-encryption-research/",
+     "https://x.com/AnthropicAI/status/2127538548119339339"
+    ],
+    "modell": "anthropic/claude-sonnet-5.5",
+    "quellen": 10,
+    "status": "entwurf",
+    "titel": "Anthropic veröffentlicht Gitterkryptografie-Papers, RSA bleibt unberührt"
    }
   ],
   "versuche": [
    "2026-11-30",
+   "2026-12-01",
    "2026-12-01"
   ]
  },
@@ -3169,10 +3268,17 @@
    ],
    "titel": "Anthropic verschiebt Vortraining des nächsten KI-Modells um mindestens sechs Wochen"
   },
-  "datum": "2026-11-30",
-  "gruende": [
-   "Prüfer: Absatz 3: Eine qualifizierte Regierungsbehörde wie CAISSI solle die Blockaden überwachen: CAISSI wird in den Belegen nicht erwähnt"
-  ],
+  "datum": "2026-12-01",
+  "freigabe": {
+   "entwurf_stand": "2026-11-30T16:08:23+00:00",
+   "gruende_vorher": [
+    "Prüfer: Absatz 3: Eine qualifizierte Regierungsbehörde wie CAISSI solle die Blockaden überwachen: CAISSI wird in den Belegen nicht erwähnt"
+   ],
+   "umgesetzt": "2026-12-01T04:09:45+00:00",
+   "wahl": "ja",
+   "zeit": "2026-12-01T00:28Z"
+  },
+  "gruende": [],
   "jev": [
    0.95,
    0.95,
@@ -3216,7 +3322,7 @@
    "FT AI"
   ],
   "modell": "deepseek/deepseek-v4.1-flash",
-  "pfad": "/artikel/entwurf/recherche-anthropic-verschiebt-vortraining-des-naechsten-ki-modells-um.html",
+  "pfad": "/recherche/anthropic-verschiebt-vortraining-des-naechsten-ki-modells-um.html",
   "pruefer": {
    "ausfaelle": [],
    "blick_weg": [
@@ -3247,15 +3353,25 @@
    "https://x.com/DarioAmodei/status/2127395811915145423"
   ],
   "r5": {
-   "erledigt": [],
+   "erledigt": [
+    28420208
+   ],
    "frueher": [],
    "gesendet": "2026-11-30T19:09:29+00:00",
    "kurz": "809ebea8",
    "stand": "2026-11-30T16:08:23+00:00",
-   "verlauf": []
+   "verlauf": [
+    {
+     "ergebnis": "veroeffentlicht",
+     "kurz": "809ebea8",
+     "umgesetzt": "2026-12-01T04:09:45+00:00",
+     "wahl": "ja",
+     "zeit": "2026-12-01T00:28Z"
+    }
+   ]
   },
-  "stand": "2026-11-30T16:08:23+00:00",
-  "status": "entwurf",
+  "stand": "2026-12-01T04:09:45+00:00",
+  "status": "veroeffentlicht",
   "story_id": "s000",
   "titel": "Anthropic verschiebt Vortraining des nächsten KI-Modells um mindestens sechs Wochen",
   "versuche": [
