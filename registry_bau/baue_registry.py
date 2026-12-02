@@ -97,6 +97,10 @@ def baue_modelle(roh):
         or_id = (m.get("id") or "").split(":")[0]
         if or_id and or_id != m.get("slug") and m.get("release_quelle") != "meldung":
             aus[-1]["i"] = or_id
+        # 02.12.26: e = Datum, seit dem OpenRouter das Modell nicht mehr fuehrt
+        # (generiere_modelle_json.EINGESTELLT_BEHALTEN). Fehlt bei aktiven Modellen.
+        if m.get("eingestellt"):
+            aus[-1]["e"] = m["eingestellt"]
     return aus
 
 
@@ -109,6 +113,8 @@ def baue_anbieter(roh, modelle):
     """
     zaehl = {}
     for m in modelle:
+        if m.get("eingestellt"):
+            continue            # 02.12.26: Kacheln zaehlen nur aktive Modelle
         k = m.get("kategorie")
         if k in KATEGORIEN:
             zaehl.setdefault(m.get("anbieter"), {})
@@ -125,6 +131,8 @@ def baue_anbieter(roh, modelle):
             "r": a.get("neuestes_release"),
             "k": {k: v for k, v in (zaehl.get(kuerzel) or {}).items() if v},
         })
+        if a.get("eingestellt"):
+            aus[-1]["e"] = a["eingestellt"]
     return aus
 
 

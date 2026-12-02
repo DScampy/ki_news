@@ -1548,6 +1548,56 @@
       text-underline-offset: 2px;
     }
     .px-gen-or:hover { color: var(--px-text); }
+    /* 02.12.26: Block "Eingestellt" je Hersteller (ATLAS_EINGESTELLT) */
+    .px-eing {
+      padding-top: 12px;
+      border-top: 1px dashed var(--px-border);
+    }
+    .px-eing-kopf {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px 10px;
+      margin: 0 0 8px;
+    }
+    .px-eing-kopf strong {
+      color: var(--px-muted);
+      font: 700 12px/1.2 "Space Grotesk", sans-serif;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+    .px-eing-kopf span {
+      color: var(--px-faint);
+      font-size: 11.5px;
+    }
+    .px-eing-liste {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+      gap: 6px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .px-eing-liste li {
+      min-width: 0;
+      padding: 7px 10px;
+      border: 1px solid var(--px-border);
+      border-radius: 8px;
+      background: var(--px-field);
+    }
+    .px-eing-name {
+      display: block;
+      color: var(--px-muted);
+      font-size: 13px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    .px-eing-meta {
+      display: block;
+      color: var(--px-faint);
+      font-size: 11px;
+      line-height: 1.4;
+    }
     .px-gen-stufen,
     .px-gen-news,
     .px-maker-arten {
@@ -1894,6 +1944,11 @@
       // traegt "neu". Kill-Switch: false stellt die alte Anzeige her.
       const ATLAS_NEUESTE_SICHTBAR = true;
       const ATLAS_NEU_TAGE = 14;
+      // 02.12.26 (Daniel: gestrichene Modelle "unter dem Punkt eingestellt ablegen"): Modelle, die
+      // OpenRouter nicht mehr fuehrt (registry.json "e"), stehen je Hersteller in einem eigenen
+      // Block "Eingestellt" unter dem Stammbaum. Kopfdatum, "neu", Reihenfolge und Zaehler nehmen
+      // nur aktive Modelle. Die Suche findet beide. Kill-Switch: false blendet sie ganz aus.
+      const ATLAS_EINGESTELLT = true;
       const PX_DATE = new Intl.DateTimeFormat("de-DE", {
         day: "2-digit",
         month: "2-digit",
@@ -2264,7 +2319,8 @@
           rq,
           io: field(item.io),
           // Link erst mit den neuen Registry-Daten (io da), sonst fehlt i und der Slug fuehrt oft ins Leere
-          orId: rq && rq !== "meldung" && field(item.io) ? field(item.i) || field(item.s) : "",
+          orId: rq && rq !== "meldung" && field(item.io) && !field(item.e) ? field(item.i) || field(item.s) : "",
+          eingestellt: field(item.e),   // 02.12.26: Datum, seit OpenRouter es nicht mehr fuehrt
           context: field(item.c),
           kind: field(item.k),
           kindKey: normalize(item.k)
@@ -2278,6 +2334,7 @@
         items.forEach(item => {
           const model = normalizeModel(item);
           if (!model) return;
+          if (!ATLAS_EINGESTELLT && model.eingestellt) return;
 
           const key = model.slug
             ? `slug:${normalize(model.slug)}`
@@ -2318,6 +2375,11 @@
           }
           return newest;
         }, null);
+      }
+
+      // 02.12.26: nur Modelle, die OpenRouter noch fuehrt (ATLAS_EINGESTELLT)
+      function aktiveModelle(models) {
+        return models.filter(model => !model.eingestellt);
       }
 
       function providerInitials(provider) {
@@ -2382,25 +2444,26 @@
           stateNode.textContent = stand ? "Stand unklar" : "Kein Stand";
         }
 
-        const latest = newestDate(models);
+        const aktive = aktiveModelle(models);
+        const latest = newestDate(aktive);
 
         byId("px-latest-value").textContent = latest
           ? formatDate(latest)
           : "kein Veröffentlichungsdatum vorhanden";
 
         const providers = new Set(
-          models
+          aktive
             .map(model => model.provider)
             .filter(Boolean)
         );
 
         const families = new Set(
-          models
+          aktive
             .map(model => normalize(model.family))
             .filter(Boolean)
         );
 
-        byId("px-model-count").textContent = PX_NUMBER.format(models.length);
+        byId("px-model-count").textContent = PX_NUMBER.format(aktive.length);
         byId("px-provider-count").textContent = PX_NUMBER.format(providers.size);
         byId("px-family-count").textContent = PX_NUMBER.format(families.size);
       }
@@ -2472,8 +2535,8 @@
 
       function sortedProviders(grouped) {
         return [...grouped.keys()].sort((a, b) => {
-          const newestA = newestDate(grouped.get(a));
-          const newestB = newestDate(grouped.get(b));
+          const newestA = newestDate(aktiveModelle(grouped.get(a)));
+          const newestB = newestDate(aktiveModelle(grouped.get(b)));
 
           return (
             (newestB ? newestB.stamp : 0) -
@@ -2499,7 +2562,8 @@
         container.replaceChildren();
 
         visibleProviders.forEach(provider => {
-          const models = grouped.get(provider) || [];
+          const alle = grouped.get(provider) || [];
+          const models = aktiveModelle(alle);
           const latest = newestDate(models);
           const button = create("button", "px-index-card");
 
@@ -2514,7 +2578,7 @@
           );
           button.setAttribute(
             "aria-label",
-            `${provider}, ${models.length} Modelle` +
+            `${provider}, ${models.length ? models.length + " Modelle" : alle.length + " eingestellte Modelle"}` +
             (latest
               ? `, neuestes Modell ${formatDate(latest)}`
               : "")
@@ -2525,9 +2589,11 @@
             create(
               "span",
               "px-index-value",
-              `${PX_NUMBER.format(models.length)} ` +
-              `${models.length === 1 ? "Modell" : "Modelle"}` +
-              ` · ${latest ? formatDate(latest) : "ohne Datum"}`
+              models.length
+                ? `${PX_NUMBER.format(models.length)} ` +
+                  `${models.length === 1 ? "Modell" : "Modelle"}` +
+                  ` · ${latest ? formatDate(latest) : "ohne Datum"}`
+                : `${PX_NUMBER.format(alle.length)} eingestellt`
             )
           );
 
@@ -2867,7 +2933,41 @@
         return " · " + namen[0] + (namen.length > 1 ? ` +${namen.length - 1}` : "");
       }
 
+      // 02.12.26: Block "Eingestellt" (ATLAS_EINGESTELLT). Bewusst ohne px-gen-date und px-stufe,
+      // damit der Qualitaetswaechter (pruefe_atlas) diese Daten nicht fuer das Kopfdatum zaehlt.
+      function createEingestellt(models) {
+        const block = create("div", "px-eing");
+        const kopf = create("p", "px-eing-kopf");
+        kopf.append(
+          create("strong", "", "Eingestellt"),
+          create("span", "", "Nicht mehr bei OpenRouter. Daten und Meldungen bleiben.")
+        );
+        const liste = create("ul", "px-eing-liste");
+        models.slice()
+          .sort((a, b) => b.eingestellt.localeCompare(a.eingestellt) || compareModelsNewest(a, b))
+          .forEach(model => {
+            const seit = parseDateInfo(model.eingestellt);
+            const news = meldungenVon([model]).length;
+            const eintrag = create("li");
+            eintrag.append(
+              create("span", "px-eing-name", model.name),
+              create("span", "px-eing-meta", [
+                model.dateInfo ? "Release " + formatDate(model.dateInfo) : "",
+                seit ? "eingestellt " + formatDate(seit) : "",
+                news ? news + (news === 1 ? " Meldung" : " Meldungen") : ""
+              ].filter(Boolean).join(" · "))
+            );
+            liste.appendChild(eintrag);
+          });
+        block.append(kopf, liste);
+        return block;
+      }
+
       function createMakerSection(provider, models, startIndex, sectionIndex) {
+        // 02.12.26: eingestellte Modelle getrennt, Kopf und Stammbaum nur aus aktiven
+        const alle = models;
+        const eingestellt = alle.filter(m => m.eingestellt);
+        models = aktiveModelle(alle);
         const section = create("section", "px-maker");
         const headingId = `px-maker-heading-${sectionIndex}`;
         const header = create("header", "px-maker-head");
@@ -2887,13 +2987,14 @@
         section.setAttribute("aria-labelledby", headingId);
 
         // 30.09.26: aus der alten Registry-Ansicht uebernommen - Meldungen je Hersteller und Modellarten
-        const newsGesamt = meldungenVon(models).length;
+        const newsGesamt = meldungenVon(alle).length;
         const zaehler = [
-          `${PX_NUMBER.format(models.length)} ${models.length === 1 ? "Modell" : "Modelle"}`,
+          models.length ? `${PX_NUMBER.format(models.length)} ${models.length === 1 ? "Modell" : "Modelle"}` : "",
+          eingestellt.length ? `${PX_NUMBER.format(eingestellt.length)} eingestellt` : "",
           newsGesamt ? `${PX_NUMBER.format(newsGesamt)} ${newsGesamt === 1 ? "Meldung" : "Meldungen"}` : ""
         ].filter(Boolean).join(" · ");
         titleWrap.append(title, create("span", "px-maker-count", zaehler));
-        const arten = ["text", "bild", "video", "audio"].filter(k => models.some(m =>
+        const arten = ["text", "bild", "video", "audio"].filter(k => (models.length ? models : alle).some(m =>
           k === "text" ? !["bild", "video", "audio"].includes(m.kindKey) : m.kindKey === k));
         if (arten.length) {
           const artLeiste = create("span", "px-maker-arten");
@@ -2909,7 +3010,7 @@
             "px-maker-latest",
             latest
               ? `Neuester Stand\n${formatDate(latest)}` + neuesteNamen(models, latest)
-              : "Neuester Stand\nDatum offen"
+              : (models.length ? "Neuester Stand\nDatum offen" : "Neuester Stand\nalle eingestellt")
           )
         );
 
@@ -2917,9 +3018,10 @@
 
         const sortiert = models.slice().sort(compareModelsNewest);
         // 28.09.26 (Daniel: alle offen ist zu unuebersichtlich): ohne Filter/Suche nur der Herstellerkopf
-        const zu = !state.provider && !state.query && sortiert.length > 0;
+        const zu = !state.provider && !state.query && alle.length > 0;
         // 30.09.26: Stammbaum statt gleich grosser Kacheln (siehe createStammbaum)
         const grid = createStammbaum(provider, sortiert);
+        if (eingestellt.length) grid.appendChild(createEingestellt(eingestellt));
 
         section.appendChild(grid);
         if (zu) {
@@ -2927,11 +3029,11 @@
           grid.style.display = "none";
           section.style.containIntrinsicSize = "auto 170px";
           section.classList.add("px-zu");
-          const mehr = create("button", "px-button", `${PX_NUMBER.format(sortiert.length)} ${sortiert.length === 1 ? "Modell" : "Modelle"} zeigen`);
+          const mehr = create("button", "px-button", pxZeigenText(alle.length));
           mehr.type = "button";
           mehr.style.marginTop = "12px";
           mehr.setAttribute("aria-expanded", "false");
-          mehr.addEventListener("click", () => pxDetailUmschalten(section, grid, mehr, provider, sortiert.length));
+          mehr.addEventListener("click", () => pxDetailUmschalten(section, grid, mehr, provider, alle.length));
           section.appendChild(mehr);
         }
         return section;
@@ -2954,9 +3056,11 @@
         container.replaceChildren();
         renderProviderIndex();
 
+        // 02.12.26: gezaehlt werden nur aktive Modelle, eingestellte stehen extra dahinter
+        const aktivGesamt = aktiveModelle(state.models).length;
         if (!filtered.length) {
           byId("px-result-count").textContent = state.models.length
-            ? `0 von ${PX_NUMBER.format(state.models.length)} Modellen`
+            ? `0 von ${PX_NUMBER.format(aktivGesamt)} Modellen`
             : "0 Modelle";
 
           if (state.error) {
@@ -3009,12 +3113,15 @@
           state.year
         ].filter(Boolean).length;
 
+        const aktivTreffer = aktiveModelle(filtered).length;
+        const eingTreffer = filtered.length - aktivTreffer;
         byId("px-result-count").textContent =
-          `${PX_NUMBER.format(filtered.length)} von ` +
-          `${PX_NUMBER.format(state.models.length)} Modellen` +
+          `${PX_NUMBER.format(aktivTreffer)} von ` +
+          `${PX_NUMBER.format(aktivGesamt)} Modellen` +
           (active
             ? ` bei ${active} aktiven Kriterien`
-            : " im gesamten Katalog");
+            : " im gesamten Katalog") +
+          (eingTreffer ? ` · ${PX_NUMBER.format(eingTreffer)} eingestellt` : "");
       }
 
       function setLoading() {
