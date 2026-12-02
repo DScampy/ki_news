@@ -211,16 +211,18 @@
     var frisch = liste.filter(function (a) { return (a.r || "") >= GRENZE; });
     var zeigen = zeigeAlteAnbieter ? frisch.concat(ruhend) : frisch;
 
+    // 02.12.26: eingestellte Modelle (m.e) zaehlen nicht als Modelle des Katalogs
+    var aktiv = R.modelle.filter(function (m) { return !m.e; }).length;
     $("rg-cnt").textContent = zeigen.length + " Anbieter · " +
       (kat ? zeigen.reduce(function (n, a) { return n + a.k[kat]; }, 0) + " " + kat
-           : R.modelle.length + " Modelle");
+           : aktiv + " Modelle");
 
     // Das Badge in der Panel-Kopfzeile stand bis 23.08.2026 statisch im HTML
     // ("391 Modelle · 57 Anbieter") und veraltete bei jedem Registry-Lauf.
     // Es zeigt bewusst die GESAMTZAHL (inkl. ruhender Anbieter) -- rg-cnt daneben
     // zeigt die gefilterte Auswahl, deshalb stehen dort zwei verschiedene Zahlen.
     var badge = $("registry-count");
-    if (badge) badge.textContent = R.modelle.length + " Modelle · " + liste.length + " Anbieter";
+    if (badge) badge.textContent = aktiv + " Modelle · " + liste.length + " Anbieter";
 
     $("rg-grid").innerHTML = zeigen.map(function (a) {
       var na = artZahlAnb[a.a] || 0;
@@ -295,14 +297,16 @@
           var na = (R.artModell[m.s] || []).length;
           var jung = m.r && m.r > GRENZE;
           // 2098-12-31 ist der Platzhalter für "kein Ablaufdatum", kein Termin.
-          var tot = m.ex && m.ex < heute && m.ex.slice(0, 4) < "2090";
+          var tot = !m.e && m.ex && m.ex < heute && m.ex.slice(0, 4) < "2090";
           return '<div class="rg-md' + (offenMod === m.s ? " on" : "") + '" data-m="' +
             esc(m.s) + '" role="button" tabindex="0"><div class="rg-md-n">' + esc(m.n) +
             '</div><div class="rg-md-m">' +
             (m.k !== "text" ? '<span class="rg-kt ' + m.k + '">' + m.k + '</span>' : '') +
             (m.v ? '<span class="rg-tg vr">' + esc(m.v) + '</span>' : '') +
             (m.st ? '<span class="rg-tg st">' + esc(m.st) + '</span>' : '') +
-            (jung ? '<span class="rg-tg n">neu</span>' : '') +
+            (jung && !m.e ? '<span class="rg-tg n">neu</span>' : '') +
+            (m.e ? '<span class="rg-tg warn" title="Nicht mehr bei OpenRouter seit ' + esc(m.e) +
+              '">eingestellt</span>' : '') +
             (tot ? '<span class="rg-tg warn">abgekündigt</span>' : '') +
             '<span title="' + (m.rq === "slug" ? "exaktes Release-Datum aus dem Slug"
               : m.rq === "slug_monat" ? "Monat aus dem Modellnamen, der genaue Tag ist nicht bekannt"

@@ -2992,6 +2992,7 @@
         state.dossiers = extractDossiers(state.newsPayload);
         // Einbau 28.09.26: registry/registry.json nutzt Kurzschluessel (s, n, a, f, r, k, c)
         // 20.11.26: dazu io ("ti>t"), i (Modell-ID bei OpenRouter) und rq "slug_monat" (nur Monat bekannt)
+        // 02.12.26: e = eingestellt (nicht mehr bei OpenRouter), dann ohne Steckbrief-Link
         const IO_WORT = { t: "Text", i: "Bilder", f: "Dateien", a: "Audio", v: "Videos" };
         const ioSatz = io => {
           const treffer = /^([tifav]+)>([tifav]+)$/.exec(io || "");
@@ -3005,9 +3006,9 @@
         const regNorm = regRoh && Array.isArray(regRoh.modelle) && regRoh.modelle.length && regRoh.modelle[0].n !== undefined
           ? { modelle: regRoh.modelle.map(m => ({ name: m.n, model_id: m.s, anbieter: anbieterName[m.a] || m.a,
               family: m.f, release_date: m.r, date: m.r, type: m.k, context_length: m.c,
-              description: ioSatz(m.io), monat: m.rq === "slug_monat",
-              url: m.io && m.rq !== "meldung" ? "https://openrouter.ai/" + (m.i || m.s) : "",
-              link_text: m.io && m.rq !== "meldung" ? "Steckbrief bei OpenRouter" : "" })) }
+              description: (m.e ? "Nicht mehr bei OpenRouter. " : "") + ioSatz(m.io), monat: m.rq === "slug_monat",
+              url: m.io && m.rq !== "meldung" && !m.e ? "https://openrouter.ai/" + (m.i || m.s) : "",
+              link_text: m.io && m.rq !== "meldung" && !m.e ? "Steckbrief bei OpenRouter" : "" })) }
           : regRoh;
         const regGesehen = new Set();
         state.models = extractRegistry(regNorm).filter(m => {

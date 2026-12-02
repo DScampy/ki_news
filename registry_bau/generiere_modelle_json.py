@@ -70,6 +70,26 @@ MELDUNG_ANBIETER = {
 # (Exit 23) -- beides sieht ohne diese Pruefung wie ein Erfolg aus.
 MIN_MODELLE = 400
 
+# 02.12.26 (Daniel: "auch wenn die Modelle nicht mehr existieren, haben sie ja ihre
+# Historie in den Daten ... unter dem Punkt eingestellt ablegen"): Modelle, die
+# OpenRouter streicht, bleiben in modelle.json und bekommen das Feld
+# "eingestellt" (Datum des ersten Stands ohne das Modell). Vorher verschwanden sie
+# samt Atlas-Eintrag, 96 Stueck zwischen 26.09. und 02.12.
+#   - Erst beim ZWEITEN Lauf ohne das Modell gilt es als eingestellt. Der erste
+#     Lauf setzt nur "fehlt_seit", das Modell bleibt normal sichtbar. So kippt ein
+#     einzelner Aussetzer der Liste kein Modell ins Archiv.
+#   - Fehlen in einem Lauf mehr als EINGESTELLT_MAX_NEU Modelle zum ersten Mal, ist
+#     eher die Liste kaputt (z. B. eine Teilliste leer) als ein echter Abgang. Dann
+#     bleiben sie unveraendert, das Log sagt WARNUNG. Hoechstwert bisher: 11 an einem Tag.
+#   - Taucht ein Modell wieder auf, baut baue() es frisch, die Felder fallen weg.
+#   - Gleicher Name beim selben Anbieter noch aktiv: neuer Slug, kein Abgang.
+#   - modelle_eingestellt_start.json (kuratiert) bringt die 96 Faelle vor dem Einbau mit.
+# Kill-Switch: EINGESTELLT_BEHALTEN = False, dann faellt alles Gestrichene wie
+# bisher sofort weg.
+EINGESTELLT_BEHALTEN = True
+EINGESTELLT_MAX_NEU = 20
+EINGESTELLT_START = os.path.join(HIER, "modelle_eingestellt_start.json")
+
 
 # ---------------------------------------------------------------- Namensregeln
 # Gemessen ueber alle 414 Eintraege. Nur diese Woerter sind zuverlaessig
@@ -397,6 +417,11 @@ def anbieter_index(modelle):
         e = idx[m["anbieter"]]
         e["anbieter"] = m["anbieter"]
         e["anbieter_name"] = e["anbieter_name"] or m["anbieter_name"]
+        if m.get("eingestellt"):
+            # 02.12.26: eingestellte Modelle zaehlen nicht mit, sonst
+            # stuende ein gestrichenes Modell als "neuestes Release" da.
+            e["eingestellt"] = e.get("eingestellt", 0) + 1
+            continue
         e["modelle"] += 1
         e["familien"].add(m["familie"])
         if m["release"] and (not e["neuestes_release"] or m["release"] > e["neuestes_release"]):
@@ -469,6 +494,63 @@ def zusatz_meldungen(modelle, pfad=MELDUNGEN):
     return n
 
 
+def _name_schluessel(m):
+    return (m.get("anbieter"), _vergleich(m.get("name")))
+
+
+def behalte_eingestellte(modelle, alt, start=None, heute=None):
+    """Haengt gestrichene Modelle an (siehe EINGESTELLT_BEHALTEN).
+
+    modelle: frisch aus baue(), alt: Modelle des letzten Stands, start: Eintraege
+    aus modelle_eingestellt_start.json. Gibt (neu eingestellt, beobachtet,
+    zurueckgehalten, gesamt eingestellt) zurueck."""
+    heute = heute or time.strftime("%Y-%m-%d", time.gmtime())
+    slugs = {m["slug"] for m in modelle}
+    namen = {_name_schluessel(m) for m in modelle}
+    weg = [m for m in alt or []
+           if m.get("slug") and m.get("release_quelle") != "meldung"
+           and m["slug"] not in slugs and _name_schluessel(m) not in namen]
+    erstmals = [m for m in weg if not m.get("eingestellt") and not m.get("fehlt_seit")]
+    halten = len(erstmals) > EINGESTELLT_MAX_NEU
+    if halten:
+        log("  WARNUNG: %d Modelle fehlen erstmals (Grenze %d), Liste unvollstaendig? "
+            "Sie bleiben unveraendert stehen." % (len(erstmals), EINGESTELLT_MAX_NEU))
+    n_neu = n_beob = 0
+    for m in weg:
+        m = dict(m)
+        if m.get("eingestellt"):
+            pass
+        elif m.get("fehlt_seit"):
+            m["eingestellt"] = m.pop("fehlt_seit")
+            n_neu += 1
+            log("  eingestellt: %s (fehlt seit %s)" % (m["slug"], m["eingestellt"]))
+        elif not halten:
+            m["fehlt_seit"] = heute
+            n_beob += 1
+            log("  fehlt erstmals: %s" % m["slug"])
+        modelle.append(m)
+        slugs.add(m["slug"])
+    for m in start or []:
+        if (m.get("slug") and m.get("eingestellt") and m["slug"] not in slugs
+                and _name_schluessel(m) not in namen):
+            modelle.append(dict(m))
+            slugs.add(m["slug"])
+    modelle.sort(key=lambda m: (m["anbieter"], _neg(m["release"])))
+    gesamt = sum(1 for m in modelle if m.get("eingestellt"))
+    return n_neu, n_beob, len(erstmals) if halten else 0, gesamt
+
+
+def _lade_modelle(pfad):
+    """Modellliste aus einer JSON-Datei, leer wenn sie fehlt oder kaputt ist."""
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            return json.load(f).get("modelle") or []
+    except (OSError, ValueError) as e:
+        if os.path.exists(pfad):
+            log("  WARNUNG %s nicht lesbar: %s" % (os.path.basename(pfad), e))
+        return []
+
+
 def overlay(modelle):
     """modelle_korrekturen.json ueberschreibt einzelne Felder nach slug."""
     if not os.path.exists(KORREKTUREN):
@@ -498,7 +580,8 @@ def schreibe(modelle, anbieter, aliase):
         "generator": "generiere_modelle_json.py",
         "hinweis": "GENERAT. Nicht von Hand editieren -- Aenderungen gehoeren "
                    "in modelle_korrekturen.json.",
-        "anzahl_modelle": len(modelle),
+        "anzahl_modelle": sum(1 for m in modelle if not m.get("eingestellt")),
+        "anzahl_eingestellt": sum(1 for m in modelle if m.get("eingestellt")),
         "anzahl_anbieter": len(anbieter),
         "aliase": aliase,
         "anbieter": anbieter,
@@ -540,6 +623,14 @@ def main(argv=None):
 
     modelle, aliase = baue(roh)
     n_korr = overlay(modelle)
+    eing = None
+    if EINGESTELLT_BEHALTEN:
+        try:
+            eing = behalte_eingestellte(
+                modelle, _lade_modelle(os.path.join(OUT, "modelle.json")),
+                _lade_modelle(EINGESTELLT_START))
+        except Exception as e:  # darf den Generator nie kippen
+            log("  WARNUNG Eingestellte nicht uebernommen: %s" % e)
     try:
         n_meld = zusatz_meldungen(modelle)
     except Exception as e:      # Zweitquelle darf den Generator nie kippen
@@ -555,6 +646,9 @@ def main(argv=None):
     log("  Anbieter             : %d" % len(anbieter))
     log("  Korrekturen angewandt: %d" % n_korr)
     log("  aus Meldungen        : %d (nicht bei OpenRouter)" % n_meld)
+    if eing:
+        log("  eingestellt gesamt   : %d (neu %d, fehlt erstmals %d, zurueckgehalten %d)"
+            % (eing[3], eing[0], eing[1], eing[2]))
     log("  Release aus Slug     : %d" % sum(1 for m in modelle if m["release_quelle"] == "slug"))
     log("  Release aus created  : %d" % sum(1 for m in modelle if m["release_quelle"] == "created"))
     log("  Release als Monat    : %d" % sum(1 for m in modelle if m["release_quelle"] == "slug_monat"))
