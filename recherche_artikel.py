@@ -158,6 +158,12 @@ SEITEN_NACHZIEHEN = True
 # False = Kill-Switch: Die Datei wird nicht mehr erneuert, die Startseite laesst die Folie nach 48 Stunden weg.
 # Sofort abschalten geht in index.html (RECHERCHE_FOLIE = false).
 NEUESTE_FOLIE = True
+# Recherche-Band (11.12.26, Daniel: "1 dann 2", Plan Recherche-Faelle Schritt 1): recherche/startseite.json traegt
+# die BAND_ANZAHL zuletzt veroeffentlichten oder erweiterten Recherchen. ki_news.py rendert daraus den Bereich
+# "Recherche" unter dem Aufmacher ins HTML (SSR:RECHERCHE), index.html laedt die Datei beim Oeffnen neu.
+# False = Kill-Switch: Die Datei wird nicht mehr erneuert. Den Bereich selbst schaltet RECHERCHE_BAND in ki_news.py ab.
+STARTSEITE_BAND = True
+BAND_ANZAHL = 4
 # Bild aus dem Archiv (11.11.26). Nach dem Merge blieb der Boersengang-Artikel trotzdem ohne Bild. Ursache:
 # ki_news.py schreibt news.json in jedem Lauf neu, ohne image_local. Das setzt erst bilder_spiegel.py am Ende
 # des Laufs. Nur archive.json behaelt die Felder. Meldungen der letzten 5 Tage hatten darum bei der Recherche
@@ -1911,6 +1917,40 @@ def neueste_datei(register, ordner=ORDNER):
     return ms._schreiben_wenn_neu(ordner / "neueste.json", json.dumps(daten, ensure_ascii=False, indent=1) + "\n")
 
 
+def _og_bild(e, ordner=ORDNER):
+    """og:image der fertigen Seite (1600 px), leer, wenn es keins gibt."""
+    try:
+        seite = (ordner / Path(e["pfad"]).name).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    m = re.search(r'<meta property="og:image" content="([^"]+)"', seite)
+    return html.unescape(m.group(1)) if m else ""
+
+
+def startseite_datei(register, ordner=ORDNER):
+    """recherche/startseite.json fuer das Recherche-Band der Startseite (STARTSEITE_BAND): die BAND_ANZAHL
+    zuletzt veroeffentlichten oder erweiterten Recherchen, gleiche Reihenfolge wie die Uebersicht.
+    erst = Veroeffentlichung, letzt = letzte Erweiterung. Keine Laufzeit in der Datei, damit sie nur bei einer
+    Aenderung neu geschrieben wird. True, wenn geschrieben wurde."""
+    fertig = [e for e in register.values()
+              if isinstance(e, dict) and e.get("status") == "veroeffentlicht" and e.get("pfad")]
+    if not STARTSEITE_BAND or not fertig:
+        return False
+    fertig.sort(key=lambda x: x.get("stand_aktualisiert") or x.get("stand") or x.get("datum") or "", reverse=True)
+    artikel = [{
+        "titel": e.get("titel") or "",
+        "anriss": e.get("anriss") or "",
+        "pfad": e["pfad"],
+        "erst": e.get("stand") or "",
+        "letzt": e.get("stand_aktualisiert") or e.get("stand") or "",
+        "quellen": e.get("quellen") or 0,
+        "linie": e.get("linie") or "",
+        "bild": _og_bild(e, ordner),
+    } for e in fertig[:BAND_ANZAHL]]
+    daten = {"stand": max(a["letzt"] for a in artikel), "artikel": artikel}
+    return ms._schreiben_wenn_neu(ordner / "startseite.json", json.dumps(daten, ensure_ascii=False, indent=1) + "\n")
+
+
 def oeffentliche_listen(register):
     """Uebersicht, Sitemap und neueste.json. Laeuft auch ohne neuen Artikel, ein Fehler hier kostet keinen Artikel."""
     if not register:
@@ -1925,6 +1965,11 @@ def oeffentliche_listen(register):
             print("[RECHERCHE] recherche/neueste.json erneuert")
     except Exception as e:
         print(f"[RECHERCHE] neueste.json: {type(e).__name__} {e}")
+    try:
+        if startseite_datei(register):
+            print("[RECHERCHE] recherche/startseite.json erneuert")
+    except Exception as e:
+        print(f"[RECHERCHE] startseite.json: {type(e).__name__} {e}")
 
 
 # ── R5: Freigabe per Telegram ────────────────────────────────────────────────
