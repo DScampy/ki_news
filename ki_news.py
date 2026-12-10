@@ -408,6 +408,9 @@ ARTIKEL_AUF_STARTSEITE = 3
 RECHERCHE_BAND = True
 _RB_ANZAHL = 4
 _RB_BILD = "https://dscampy.github.io/ki_news_media/"
+# Die 1600er loescht medien_aufraeumen.py nach BILDER_GROSS_TAGE (60). Rueckt eine alte, erweiterte Recherche nach
+# vorn, faellt das Bild auf das 640er zurueck, fehlt auch das, verschwindet der Bildkasten. Gleicher Text im Skript.
+_RB_FEHLER = "if(this.srcset){this.removeAttribute('srcset')}else{this.parentNode.hidden=true}"
 
 
 def _rb_zeit(iso):
@@ -476,7 +479,8 @@ def _ssr_recherche_block(base_dir, jetzt=None):
     gross = (f'<a class="rb-gross" href="{e(g["pfad"])}">'
              + (f'<span class="rb-bild"><img src="{e(b.replace("/bilder/1600/", "/bilder/640/"))}" '
                 f'srcset="{e(b.replace("/bilder/1600/", "/bilder/640/"))} 640w, {e(b)} 1600w" '
-                'sizes="(max-width: 1099px) 100vw, 58vw" alt="" loading="lazy" decoding="async"></span>' if b else "")
+                'sizes="(max-width: 1099px) 100vw, 58vw" alt="" loading="lazy" decoding="async" '
+                f'onerror="{_RB_FEHLER}"></span>' if b else "")
              + '<span class="rb-gross-text">' + meta(g, "Eigene Recherche")
              + f'<h3 class="rb-h">{e(g["titel"])}</h3>'
              + (f'<span class="rb-anriss">{e(g.get("anriss"))}</span>' if g.get("anriss") else "")
@@ -488,7 +492,7 @@ def _ssr_recherche_block(base_dir, jetzt=None):
         karten.append(
             f'<a class="rb-karte" href="{e(a["pfad"])}">'
             + (f'<span class="rb-mini"><img src="{e(b.replace("/bilder/1600/", "/bilder/640/"))}" alt="" '
-               'loading="lazy" decoding="async"></span>' if b else "")
+               f'loading="lazy" decoding="async" onerror="{_RB_FEHLER}"></span>' if b else "")
             + '<span class="rb-karte-text">' + meta(a, "Recherche")
             + f'<h3 class="rb-h">{e(a["titel"])}</h3>'
             + f'<span class="rb-zeit">{e(_rb_zeittext(a))}</span></span></a>')
