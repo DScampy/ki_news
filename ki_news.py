@@ -400,6 +400,109 @@ def _ssr_auch_bei(n):
 
 ARTIKEL_AUF_STARTSEITE = 3
 
+# Recherche-Band (11.12.26, Daniel: "1 dann 2", Plan Recherche-Faelle Schritt 1): Bereich "Recherche" direkt unter
+# dem Aufmacher, im HTML (SSR:RECHERCHE). Links die neueste Recherche gross, rechts die drei davor, "Neu" oder
+# "Aktualisiert" in den ersten 24 Stunden. Daten: recherche/startseite.json von recherche_artikel.py. Das laeuft
+# nach diesem Skript, das HTML zeigt darum den Stand des Vorlaufs, index.html laedt die Datei beim Oeffnen neu.
+# False = Kill-Switch: Der Bereich verschwindet beim naechsten Lauf. Sofort: RECHERCHE_BAND in index.html.
+RECHERCHE_BAND = True
+_RB_ANZAHL = 4
+_RB_BILD = "https://dscampy.github.io/ki_news_media/"
+
+
+def _rb_zeit(iso):
+    try:
+        d = datetime.fromisoformat(str(iso or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def _rb_aktualisiert(a):
+    erst, letzt = _rb_zeit(a.get("erst")), _rb_zeit(a.get("letzt"))
+    return bool(erst and letzt and letzt - erst > timedelta(minutes=30))
+
+
+def _rb_marke(a, jetzt):
+    """Pendant: marke() im Recherche-Band-Skript in index.html."""
+    letzt = _rb_zeit(a.get("letzt"))
+    if not letzt or not (timedelta(hours=-1) <= jetzt - letzt < timedelta(hours=24)):
+        return ""
+    return "Aktualisiert" if _rb_aktualisiert(a) else "Neu"
+
+
+def _rb_zeittext(a):
+    """Pendant: zeittext() im Recherche-Band-Skript in index.html."""
+    letzt = _rb_zeit(a.get("letzt"))
+    if not letzt:
+        return ""
+    t = letzt.astimezone(BERLIN).strftime("%d.%m.%Y, %H:%M")
+    return ("aktualisiert " + t) if _rb_aktualisiert(a) else t
+
+
+def _ssr_recherche_block(base_dir, jetzt=None):
+    """Recherche-Band (RECHERCHE_BAND). Pendant: bauen() im Recherche-Band-Skript in index.html,
+    immer zusammen aendern. Ohne Daten bleibt ein leerer, versteckter Bereich stehen, den das Skript fuellt."""
+    kopf, fuss = "<!-- SSR:RECHERCHE:START -->\n", "\n    <!-- SSR:RECHERCHE:END -->"
+    if not RECHERCHE_BAND:
+        return kopf + "    <!-- Recherche-Band aus (RECHERCHE_BAND in ki_news.py) -->" + fuss
+    jetzt = jetzt or datetime.now(timezone.utc)
+    try:
+        daten = json.loads((Path(base_dir) / "recherche" / "startseite.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        daten = {}
+    artikel = []
+    for a in (daten.get("artikel") or []) if isinstance(daten, dict) else []:
+        if not isinstance(a, dict):
+            continue
+        pfad, bild = str(a.get("pfad") or ""), str(a.get("bild") or "")
+        if pfad.startswith("/recherche/") and pfad.endswith(".html") and a.get("titel"):
+            artikel.append(dict(a, pfad=pfad, bild=bild if bild.startswith(_RB_BILD) else ""))
+    artikel = artikel[:_RB_ANZAHL]
+    leer = '    <section id="kn-recherche" class="rb" aria-labelledby="rb-titel" hidden></section>'
+    if not artikel:
+        return kopf + leer + fuss
+    e = lambda t: _html.escape(str(t or ""), quote=True)
+
+    def meta(a, wort):
+        m = _rb_marke(a, jetzt)
+        q = int(a.get("quellen") or 0)
+        return ('<span class="rb-meta">'
+                + (f'<span class="rb-marke{" rb-marke-akt" if m == "Aktualisiert" else ""}">{m}</span>' if m else "")
+                + f'<span>{e(wort)} · {q} {"Quelle" if q == 1 else "Quellen"}</span></span>')
+
+    g = artikel[0]
+    b = g["bild"]
+    gross = (f'<a class="rb-gross" href="{e(g["pfad"])}">'
+             + (f'<span class="rb-bild"><img src="{e(b.replace("/bilder/1600/", "/bilder/640/"))}" '
+                f'srcset="{e(b.replace("/bilder/1600/", "/bilder/640/"))} 640w, {e(b)} 1600w" '
+                'sizes="(max-width: 1099px) 100vw, 58vw" alt="" loading="lazy" decoding="async"></span>' if b else "")
+             + '<span class="rb-gross-text">' + meta(g, "Eigene Recherche")
+             + f'<h3 class="rb-h">{e(g["titel"])}</h3>'
+             + (f'<span class="rb-anriss">{e(g.get("anriss"))}</span>' if g.get("anriss") else "")
+             + f'<span class="rb-fuss"><span class="rb-zeit">{e(_rb_zeittext(g))}</span>'
+             + '<span class="rb-knopf">Zur Recherche ›</span></span></span></a>')
+    karten = []
+    for a in artikel[1:]:
+        b = a["bild"]
+        karten.append(
+            f'<a class="rb-karte" href="{e(a["pfad"])}">'
+            + (f'<span class="rb-mini"><img src="{e(b.replace("/bilder/1600/", "/bilder/640/"))}" alt="" '
+               'loading="lazy" decoding="async"></span>' if b else "")
+            + '<span class="rb-karte-text">' + meta(a, "Recherche")
+            + f'<h3 class="rb-h">{e(a["titel"])}</h3>'
+            + f'<span class="rb-zeit">{e(_rb_zeittext(a))}</span></span></a>')
+    return (kopf
+            + f'    <section id="kn-recherche" class="rb" aria-labelledby="rb-titel" data-rb-stand="{e(daten.get("stand"))}">'
+            + '<div class="rb-kopf"><div><p class="rb-kicker">Recherche</p>'
+            + '<h2 class="rb-titel" id="rb-titel">Was wir nachrecherchiert haben</h2>'
+            + '<p class="rb-text">Hintergrund zu Nachrichten, über die mehrere Medien berichten. '
+            + 'Jeder Text nennt seine Quellen.</p></div>'
+            + '<a class="rb-alle" href="/recherche/">Alle Recherchen ›</a></div>'
+            + '<div class="rb-raster">' + gross
+            + ('<div class="rb-liste">' + "".join(karten) + '</div>' if karten else "")
+            + '</div></section>' + fuss)
+
 
 def _ssr_artikel_block(base_dir):
     """Rubrik "Neueste Analysen" (25.09.26, F1): die jüngsten eigenen Artikel aus
@@ -1076,6 +1179,12 @@ def inject_ssr(base_dir, news_json_data):
     # Schlagzeilen-Leiste (28.10.26): tolerant wie die Morgenlage.
     html_txt = re.sub(r"<!-- SSR:SCHLAGZEILEN:START -->.*?<!-- SSR:SCHLAGZEILEN:END -->",
                       lambda _m: _ssr_schlagzeilen_block(news), html_txt, flags=re.DOTALL)
+    # Recherche-Band (11.12.26): tolerant wie die Morgenlage, fehlt der Marker, passiert nichts.
+    try:
+        html_txt = re.sub(r"<!-- SSR:RECHERCHE:START -->.*?<!-- SSR:RECHERCHE:END -->",
+                          lambda _m: _ssr_recherche_block(base_dir), html_txt, flags=re.DOTALL)
+    except Exception as e:
+        logger.info("SSR: Recherche-Band uebersprungen (%s)", e)
     # Neueste Analysen (25.09.26, F1): ebenfalls tolerant, fehlt der Marker, passiert nichts.
     try:
         artikel_block = _ssr_artikel_block(base_dir)

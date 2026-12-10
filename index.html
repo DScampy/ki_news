@@ -2496,6 +2496,183 @@ html.light .ki-card:not(:has(img)){--map-opacity:0.35;--flag-opacity:0.32;}
 <main id="main-content" class="pt-0 min-h-screen" style="position:relative;z-index:10;background:rgba(0,0,0,0.92);">
   <div class="max-w-[1400px] mx-auto p-gutter">
 
+    <!-- Recherche-Band (11.12.26, Daniel: "1 dann 2", Plan Recherche-Faelle Schritt 1): eigene Recherchen direkt
+         unter dem Aufmacher. ki_news.py schreibt den Bereich zwischen SSR:RECHERCHE ins HTML, das Skript darunter
+         laedt recherche/startseite.json beim Oeffnen neu. Farben wie der Aufmacher (#px-hero, --pz-*).
+         Kill-Switch sofort: RECHERCHE_BAND = false im Skript, dauerhaft: RECHERCHE_BAND in ki_news.py. -->
+    <style id="rb-stil">
+      #kn-recherche{--rb-papier:#fff;--rb-tinte:#16181b;--rb-grau:#565c65;--rb-linie:#dde2e8;--rb-akzent:#0b6e88;--rb-auf-akzent:#fff;--rb-sanft:#e6f2f5;
+        margin:4px 0 32px;font-family:var(--ki-sans,"Work Sans",sans-serif);color:var(--rb-tinte)}
+      html.dark #kn-recherche,html[data-theme="dark"] #kn-recherche,body[data-theme="dark"] #kn-recherche{
+        --rb-papier:#15181b;--rb-tinte:#ecebe7;--rb-grau:#a7acb3;--rb-linie:#2a2e33;--rb-akzent:#55c3de;--rb-auf-akzent:#0d0f11;--rb-sanft:#13272d}
+      #kn-recherche[hidden]{display:none}
+      #kn-recherche a{color:inherit;text-decoration:none}
+      #kn-recherche a:focus-visible{outline:2px solid var(--rb-akzent);outline-offset:2px}
+      #kn-recherche .rb-kopf{display:flex;align-items:flex-end;justify-content:space-between;gap:4px 16px;flex-wrap:wrap;margin-bottom:16px}
+      #kn-recherche .rb-kicker{margin:0 0 4px;font:600 12px/1.3 var(--ki-sans,"Work Sans",sans-serif);letter-spacing:.1em;text-transform:uppercase;color:var(--rb-akzent)}
+      #kn-recherche .rb-titel{margin:0;font:600 clamp(1.4rem,1.15rem + .9vw,2rem)/1.15 var(--ki-serif,Georgia,serif);color:var(--rb-tinte)}
+      #kn-recherche .rb-text{margin:6px 0 0;font-size:15px;line-height:1.45;color:var(--rb-grau)}
+      #kn-recherche .rb-alle{display:inline-flex;align-items:center;min-height:44px;font:500 15px/1.2 var(--ki-sans,"Work Sans",sans-serif);color:var(--rb-akzent)}
+      #kn-recherche .rb-alle:hover{text-decoration:underline}
+      #kn-recherche .rb-raster{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:20px;align-items:start}
+      #kn-recherche .rb-gross,#kn-recherche .rb-karte{background:var(--rb-papier);border:1px solid var(--rb-linie)}
+      #kn-recherche .rb-gross{display:flex;flex-direction:column;overflow:hidden}
+      #kn-recherche .rb-bild{display:block;aspect-ratio:16/7;background:var(--rb-linie);overflow:hidden}
+      #kn-recherche .rb-bild img,#kn-recherche .rb-mini img{display:block;width:100%;height:100%;object-fit:cover}
+      #kn-recherche .rb-gross-text{display:flex;flex-direction:column;gap:10px;padding:20px 22px 22px}
+      #kn-recherche .rb-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font:600 12px/1.3 var(--ki-sans,"Work Sans",sans-serif);letter-spacing:.06em;text-transform:uppercase;color:var(--rb-akzent)}
+      #kn-recherche .rb-marke{padding:3px 7px;font-size:11px;letter-spacing:.04em;color:var(--rb-auf-akzent);background:var(--rb-akzent)}
+      #kn-recherche .rb-marke-akt{color:var(--rb-akzent);background:var(--rb-sanft)}
+      #kn-recherche .rb-h{margin:0;font:600 18px/1.25 var(--ki-serif,Georgia,serif);color:var(--rb-tinte)}
+      #kn-recherche .rb-gross .rb-h{font-size:clamp(1.35rem,1.1rem + .8vw,1.9rem);line-height:1.15}
+      #kn-recherche .rb-anriss{font-size:16px;line-height:1.5;color:var(--rb-grau)}
+      #kn-recherche .rb-fuss{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-top:4px}
+      #kn-recherche .rb-zeit{font-size:13px;line-height:1.35;color:var(--rb-grau)}
+      #kn-recherche .rb-knopf{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;font:600 15px/1 var(--ki-sans,"Work Sans",sans-serif);color:var(--rb-auf-akzent);background:var(--rb-akzent)}
+      #kn-recherche .rb-liste{display:flex;flex-direction:column;gap:12px}
+      #kn-recherche .rb-karte{display:flex;gap:14px;padding:12px}
+      #kn-recherche .rb-mini{flex:none;align-self:flex-start;width:128px;aspect-ratio:4/3;background:var(--rb-linie);overflow:hidden}
+      #kn-recherche .rb-karte-text{display:flex;flex-direction:column;gap:6px;min-width:0}
+      #kn-recherche .rb-gross:hover .rb-h,#kn-recherche .rb-karte:hover .rb-h{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+      /* Mittelstufe: grosse Karte oben, die drei kleinen nebeneinander darunter, Bild oben */
+      @media (max-width:1099px){
+        #kn-recherche .rb-raster{grid-template-columns:minmax(0,1fr);gap:16px}
+        #kn-recherche .rb-liste{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+        #kn-recherche .rb-karte{flex-direction:column}
+        #kn-recherche .rb-mini{align-self:stretch;width:auto;aspect-ratio:16/9}
+      }
+      /* Handy und Tablet hochkant: kleine Karten als Leiste zum Wischen. Drei Spalten erst ab 900 px, darunter
+         passen lange Woerter (bis 22 Zeichen, tools/layout_check.py) nicht sicher in die Titelzeile */
+      @media (max-width:899px){
+        #kn-recherche .rb-liste{display:flex;flex-direction:row;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+        #kn-recherche .rb-karte{flex:0 0 min(78%,300px);scroll-snap-align:start}
+      }
+      @media (max-width:760px){
+        #kn-recherche .rb-raster{gap:14px}
+        #kn-recherche .rb-bild{aspect-ratio:16/9}
+        #kn-recherche .rb-gross-text{padding:16px}
+      }
+    </style>
+    <!-- SSR:RECHERCHE:START -->
+    <section id="kn-recherche" class="rb" aria-labelledby="rb-titel" hidden></section>
+    <!-- SSR:RECHERCHE:END -->
+    <script>
+    /* Recherche-Band (11.12.26): laedt recherche/startseite.json beim Oeffnen neu, damit der Bereich nicht einen
+       Lauf hinterherhaengt, und setzt "Neu" oder "Aktualisiert" nach der echten Uhrzeit. Pendant:
+       _ssr_recherche_block() in ki_news.py, immer zusammen aendern. Kill-Switch sofort: RECHERCHE_BAND = false. */
+    (function () {
+      var RECHERCHE_BAND = true;
+      var sec = document.getElementById("kn-recherche");
+      if (!sec) return;
+      if (!RECHERCHE_BAND) { sec.hidden = true; return; }
+      var BILD = "https://dscampy.github.io/ki_news_media/";
+      function zeit(s) { var t = Date.parse(s || ""); return isFinite(t) ? t : null; }
+      function aktualisiert(a) { var e = zeit(a.erst), l = zeit(a.letzt); return e !== null && l !== null && l - e > 1800000; }
+      function marke(a) {
+        var l = zeit(a.letzt);
+        if (l === null) return "";
+        var d = Date.now() - l;
+        if (d < -3600000 || d >= 86400000) return "";
+        return aktualisiert(a) ? "Aktualisiert" : "Neu";
+      }
+      function zeittext(a) {
+        var l = zeit(a.letzt), t;
+        if (l === null) return "";
+        try {
+          t = new Date(l).toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit",
+            year: "numeric", hour: "2-digit", minute: "2-digit" });
+        } catch (x) { return ""; }
+        return (aktualisiert(a) ? "aktualisiert " : "") + t;
+      }
+      function el(tag, cls, text) {
+        var n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text) n.textContent = text;
+        return n;
+      }
+      function bild(src) {
+        var i = document.createElement("img");
+        i.src = src; i.alt = ""; i.loading = "lazy"; i.decoding = "async";
+        return i;
+      }
+      function meta(a, wort) {
+        var m = el("span", "rb-meta"), k = marke(a), q = Number(a.quellen) || 0;
+        if (k) m.appendChild(el("span", "rb-marke" + (k === "Aktualisiert" ? " rb-marke-akt" : ""), k));
+        m.appendChild(el("span", "", wort + " · " + q + (q === 1 ? " Quelle" : " Quellen")));
+        return m;
+      }
+      function gross(a) {
+        var link = el("a", "rb-gross"), text = el("span", "rb-gross-text"), fuss = el("span", "rb-fuss");
+        link.href = a.pfad;
+        if (a.bild) {
+          var rahmen = el("span", "rb-bild"), i = bild(a.bild.replace("/bilder/1600/", "/bilder/640/"));
+          i.srcset = a.bild.replace("/bilder/1600/", "/bilder/640/") + " 640w, " + a.bild + " 1600w";
+          i.sizes = "(max-width: 1099px) 100vw, 58vw";
+          rahmen.appendChild(i);
+          link.appendChild(rahmen);
+        }
+        text.appendChild(meta(a, "Eigene Recherche"));
+        text.appendChild(el("h3", "rb-h", a.titel));
+        if (a.anriss) text.appendChild(el("span", "rb-anriss", a.anriss));
+        fuss.appendChild(el("span", "rb-zeit", zeittext(a)));
+        fuss.appendChild(el("span", "rb-knopf", "Zur Recherche ›"));
+        text.appendChild(fuss);
+        link.appendChild(text);
+        return link;
+      }
+      function karte(a) {
+        var link = el("a", "rb-karte"), text = el("span", "rb-karte-text");
+        link.href = a.pfad;
+        if (a.bild) {
+          var rahmen = el("span", "rb-mini");
+          rahmen.appendChild(bild(a.bild.replace("/bilder/1600/", "/bilder/640/")));
+          link.appendChild(rahmen);
+        }
+        text.appendChild(meta(a, "Recherche"));
+        text.appendChild(el("h3", "rb-h", a.titel));
+        text.appendChild(el("span", "rb-zeit", zeittext(a)));
+        link.appendChild(text);
+        return link;
+      }
+      function bauen(daten) {
+        var liste = (daten && Array.isArray(daten.artikel) ? daten.artikel : []).filter(function (a) {
+          return a && typeof a.titel === "string" && a.titel && typeof a.pfad === "string" &&
+            a.pfad.indexOf("/recherche/") === 0 && /\.html$/.test(a.pfad);
+        }).slice(0, 4).map(function (a) {
+          var b = typeof a.bild === "string" && a.bild.indexOf(BILD) === 0 ? a.bild : "";
+          return { titel: a.titel, anriss: typeof a.anriss === "string" ? a.anriss : "", pfad: a.pfad,
+            erst: a.erst, letzt: a.letzt, quellen: a.quellen, bild: b };
+        });
+        if (!liste.length) return false;
+        var kopf = el("div", "rb-kopf"), links = el("div"), alle = el("a", "rb-alle", "Alle Recherchen ›");
+        var h = el("h2", "rb-titel", "Was wir nachrecherchiert haben");
+        h.id = "rb-titel";
+        links.appendChild(el("p", "rb-kicker", "Recherche"));
+        links.appendChild(h);
+        links.appendChild(el("p", "rb-text", "Hintergrund zu Nachrichten, über die mehrere Medien berichten. " +
+          "Jeder Text nennt seine Quellen."));
+        alle.href = "/recherche/";
+        kopf.appendChild(links);
+        kopf.appendChild(alle);
+        var raster = el("div", "rb-raster");
+        raster.appendChild(gross(liste[0]));
+        if (liste.length > 1) {
+          var rest = el("div", "rb-liste");
+          liste.slice(1).forEach(function (a) { rest.appendChild(karte(a)); });
+          raster.appendChild(rest);
+        }
+        sec.replaceChildren(kopf, raster);
+        if (daten.stand) sec.setAttribute("data-rb-stand", String(daten.stand));
+        sec.hidden = false;
+        return true;
+      }
+      fetch("recherche/startseite.json", { cache: "no-cache" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(bauen)
+        .catch(function () {});
+    })();
+    </script>
+
     <div class="mb-gutter">
       <button id="media-toggle" class="media-toggle" onclick="toggleMedia()">🎙 Podcast &amp; Video anzeigen ▾</button>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter mt-gutter" id="media-top-grid" style="display:none">
