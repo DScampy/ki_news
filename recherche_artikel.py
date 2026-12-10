@@ -273,6 +273,21 @@ R5_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip() or "9096438"
 R5_HERMES = True
 R5_HERMES_CHAT_ID = os.environ.get("HERMES_CHAT_ID", "").strip() or R5_CHAT_ID
 R5_BOT = "@ScampyNews24_bot"
+# R5 Berichtigung (10.12.26, Daniel zum Huang-Entwurf: "Selbst vlt noch etwas ausarbeiten?" und "Ja bauen").
+# Ein Entwurf mit kleinen Fehlern laesst sich vor der Freigabe berichtigen. Die Berichtigung steht in
+# R5_KORREKTUREN (von Hand gepflegt, nur per PR, dieser Schritt liest nur), je Entwurf ein Eintrag unter seinem
+# Slug: stand (genau die gepruefte Fassung), grund und ersetzen (Liste aus alt und neu, jedes alt genau einmal in
+# Titel, Anriss, Absaetzen oder "Auf einen Blick", mit "alle": true auch mehrfach, neu "" streicht), dazu wahlweise
+# quellen (Absatznummer ab 1 -> neue Belegnummern, nur Nummern, die auf der Seite schon stehen). Der naechste
+# Lauf setzt sie einmal um: Register-Artikel und Entwurfsseite bekommen den neuen Text, der Entwurfskasten nennt
+# die Berichtigung. Fuer R5 ist das eine neue Fassung (neuer Code, neue Nachricht, Ja auf den alten Code gilt
+# nicht). Ja veroeffentlicht dann den berichtigten Text mit R5_VERMERK_BERICHTIGT. Alles oder nichts: passt ein
+# alt, der Stand oder die Seite nicht, bleibt der Entwurf wie er war, das Register vermerkt den Fehler und Daniel
+# bekommt einmal eine Nachricht. Kill-Switch: R5_KORREKTUR = False.
+R5_KORREKTUR = True
+R5_KORREKTUREN = "r5_korrekturen.json"
+R5_VERMERK_BERICHTIGT = ("Die automatische Prüfung hatte bei diesem Text Einwände. Die Redaktion hat ihn danach "
+                         "gelesen, berichtigt und zur Veröffentlichung freigegeben.")
 
 VERBOTEN = ["revolutionär", "bahnbrechend", "game-changer", "gamechanger", "disruptiv",
             "paradigmenwechsel", "nie dagewesen", "synergie", "nahtlos", "tiefgreifend",
@@ -1955,12 +1970,160 @@ def _r5_zeit(stand):
         return stand or ""
 
 
+def _r5_korr_id(e):
+    """Kennung der umgesetzten Berichtigung, wenn sie zur aktuellen Fassung gehoert, sonst None."""
+    k = e.get("korrektur") or {}
+    return k.get("id") if k.get("angewendet") and k.get("stand") == e.get("stand") else None
+
+
+def _r5_fassung(e):
+    """Die Fassung, die Daniel sieht: der Stand, nach einer Berichtigung mit deren Kennung. Ohne Berichtigung
+    gleich dem Stand, Codes bleiben also wie bisher."""
+    kid = _r5_korr_id(e)
+    return f"{e.get('stand')}|k{kid}" if kid else e.get("stand")
+
+
+def _korr_kennung(k):
+    return hashlib.sha1(json.dumps(k, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:8]
+
+
+def _korr_text(a, ersetzen, quellen=None, anzahl=0):
+    """Wendet die Ersetzungen (und neue Belegnummern je Absatz) auf eine Kopie des Artikels an. anzahl: Quellen
+    auf der Seite. ValueError mit Grund, wenn etwas nicht passt."""
+    neu = json.loads(json.dumps(a))
+    felder = ([(neu, "titel"), (neu, "anriss")] + [(x, "text") for x in neu.get("absaetze") or []]
+              + [(x, "text") for x in neu.get("blick") or []])
+    if not all(isinstance(d.get(f), str) for d, f in felder):
+        raise ValueError("Artikel im Register unvollstaendig")
+    stellen = 0
+    for i, r in enumerate(ersetzen, 1):
+        alt, ers = (r.get("alt"), r.get("neu")) if isinstance(r, dict) else (None, None)
+        if not isinstance(alt, str) or not alt or not isinstance(ers, str):
+            raise ValueError(f"Ersetzung {i}: alt oder neu fehlt")
+        treffer = sum(d[f].count(alt) for d, f in felder)
+        if treffer == 0 or (treffer > 1 and not r.get("alle")):
+            raise ValueError(f"Ersetzung {i}: alt steht {treffer}-mal im Text")
+        for d, f in felder:
+            d[f] = d[f].replace(alt, ers)
+        stellen += treffer
+    for d, f in felder:
+        d[f] = re.sub(r" {2,}", " ", d[f]).strip()
+        if not d[f]:
+            raise ValueError("ein Textteil waere danach leer")
+    if not isinstance(quellen or {}, dict):
+        raise ValueError("quellen ist keine Zuordnung")
+    for nr, q in sorted((quellen or {}).items()):
+        i = int(nr) - 1 if str(nr).isdigit() else -1
+        if not 0 <= i < len(neu.get("absaetze") or []):
+            raise ValueError(f"Quellen: Absatz {nr} gibt es nicht")
+        if (not isinstance(q, list) or not q or len(set(q)) != len(q)
+                or not all(type(n) is int and 1 <= n <= anzahl for n in q)):
+            raise ValueError(f"Quellen fuer Absatz {nr}: nur Nummern von 1 bis {anzahl}")
+        if neu["absaetze"][i].get("quellen") != q:
+            neu["absaetze"][i]["quellen"] = q
+            stellen += 1
+    return neu, stellen
+
+
+def _korr_seite(seite, a, neu, grund):
+    """Setzt den berichtigten Text in die Entwurfsseite, genau an den Stellen, die rendere() aus dem Artikel
+    gemacht hat (title, description, og, JSON-LD, h1, Anriss, Blick, Absaetze), und nennt die Berichtigung im
+    Entwurfskasten. ValueError, wenn ein Stueck nicht genau einmal auf der Seite steht."""
+    esc = html.escape
+
+    def belege(q):
+        return "".join(f'<sup><a href="#q{n}">[{n}]</a></sup>' for n in q)
+
+    paare = [(f"<title>{esc(a['titel'])} · KI News</title>", f"<title>{esc(neu['titel'])} · KI News</title>"),
+             (f'<meta name="description" content="{esc(a["anriss"][:200])}"/>',
+              f'<meta name="description" content="{esc(neu["anriss"][:200])}"/>'),
+             (f'<meta property="og:title" content="{esc(a["titel"])}"/>',
+              f'<meta property="og:title" content="{esc(neu["titel"])}"/>'),
+             (f'<meta property="og:description" content="{esc(a["anriss"][:200])}"/>',
+              f'<meta property="og:description" content="{esc(neu["anriss"][:200])}"/>'),
+             (f"<h1>{esc(a['titel'])}</h1>", f"<h1>{esc(neu['titel'])}</h1>"),
+             (f'<p class="anriss">{esc(a["anriss"])}</p>', f'<p class="anriss">{esc(neu["anriss"])}</p>')]
+    paare += [(f"<p>{esc(x['text'])}{belege(x['quellen'])}</p>", f"<p>{esc(y['text'])}{belege(y['quellen'])}</p>")
+              for x, y in zip(a.get("absaetze") or [], neu.get("absaetze") or [])]
+    paare += [(f"<li>{esc(x['text'])}{belege(x['quellen'])}</li>", f"<li>{esc(y['text'])}{belege(y['quellen'])}</li>")
+              for x, y in zip(a.get("blick") or [], neu.get("blick") or [])]
+    for alt, ers in paare:
+        if alt != ers:
+            if seite.count(alt) != 1:
+                raise ValueError(f"Seite passt nicht zum Register ({html.unescape(alt)[:60]})")
+            seite = seite.replace(alt, ers)
+    m = re.search(r'<script type="application/ld\+json">(.*?)</script>', seite, re.S)
+    if not m:
+        raise ValueError("JSON-LD nicht gefunden")
+    ld = json.loads(m.group(1).replace("<\\/", "</"))
+    ld["headline"], ld["description"] = neu["titel"][:110], neu["anriss"][:200]
+    seite = seite[:m.start(1)] + json.dumps(ld, ensure_ascii=False).replace("</", "<\\/") + seite[m.end(1):]
+    i = seite.find('<div class="entwurf">')
+    j = seite.find("</ul></div>\n", i) if i >= 0 else -1
+    if j < 0:
+        raise ValueError("Entwurfskasten nicht gefunden")
+    return seite[:j] + f"<li>Von der Redaktion berichtigt: {esc(grund)}</li>" + seite[j:]
+
+
+def r5_korrigieren(register, jetzt_iso, base=BASE, senden=None):
+    """Liest R5_KORREKTUREN und setzt jede neue Berichtigung genau einmal um (Kennung in korrektur bzw.
+    korrektur_fehler). Unbekannte, veroeffentlichte und verworfene Eintraege bleiben unberuehrt.
+    True, wenn sich das Register aenderte."""
+    if not R5_KORREKTUR:
+        return False
+    senden = senden or _r5_telegram
+    doc = _lade(base / R5_KORREKTUREN, {})
+    alle = doc.get("korrekturen") if isinstance(doc, dict) else None
+    if not isinstance(alle, dict):
+        return False
+    geaendert = False
+    for slug, k in sorted(alle.items()):
+        e = register.get(slug)
+        if not isinstance(k, dict) or not isinstance(e, dict) or e.get("status") != "entwurf":
+            continue
+        kid = _korr_kennung(k)
+        if kid in ((e.get("korrektur") or {}).get("id"), (e.get("korrektur_fehler") or {}).get("id")):
+            continue
+        titel = (e.get("titel") or slug)[:150]
+        grund = str(k.get("grund") or "ohne Angabe")[:300]
+        try:
+            if k.get("stand") != e.get("stand"):
+                raise ValueError("der Entwurf wurde inzwischen neu geschrieben")
+            if not isinstance(k.get("ersetzen") or [], list) or not (k.get("ersetzen") or k.get("quellen")):
+                raise ValueError("keine Ersetzungen")
+            a = e.get("artikel") or {}
+            pfad = base / (e.get("pfad") or "").lstrip("/")
+            alt_seite = pfad.read_text(encoding="utf-8")
+            anzahl = len(set(re.findall(r'<li id="q(\d+)"', alt_seite)))      # Quellen auf der Seite
+            neu, stellen = _korr_text(a, k.get("ersetzen") or [], k.get("quellen"), anzahl)
+            seite = _korr_seite(alt_seite, a, neu, grund)
+        except Exception as ex:
+            e["korrektur_fehler"] = {"id": kid, "stand": k.get("stand"), "zeit": jetzt_iso,
+                                     "fehler": f"{type(ex).__name__}: {ex}"[:200]}
+            geaendert = True
+            print(f"[RECHERCHE] R5 Berichtigung: {slug[:60]} nicht umgesetzt ({type(ex).__name__}: {ex})")
+            senden(f"⚠️ Die Berichtigung für »{titel}« ließ sich nicht umsetzen ({ex}). Der Entwurf bleibt, wie er war.")
+            continue
+        ms._schreiben_wenn_neu(pfad, seite)
+        e["artikel"] = neu
+        e["titel"], e["anriss"] = neu["titel"], neu["anriss"]
+        e["korrektur"] = {"id": kid, "stand": e.get("stand"), "grund": grund, "angewendet": jetzt_iso,
+                          "stellen": stellen}
+        geaendert = True
+        print(f"[RECHERCHE] R5 Berichtigung: {slug[:60]} umgesetzt ({stellen} Stellen, Kennung {kid})")
+    return geaendert
+
+
 def r5_nachricht(slug, e, kurz):
     gruende = [str(g) for g in e.get("gruende") or []]
     zeilen = ["📝 Recherche-Entwurf wartet auf deine Freigabe", "", e.get("titel") or slug]
     if e.get("anriss"):
         zeilen += ["", e["anriss"]]
-    zeilen += ["", "Die Prüfung hat angehalten:" if gruende else "Die Prüfung hat angehalten, ohne Grund im Register."]
+    berichtigt = bool(_r5_korr_id(e))
+    if berichtigt:
+        zeilen += ["", f"✏️ Von der Redaktion berichtigt: {(e.get('korrektur') or {}).get('grund') or ''}"]
+    zeilen += ["", ("Die Prüfung hatte vor der Berichtigung angehalten:" if berichtigt else "Die Prüfung hat angehalten:")
+               if gruende else "Die Prüfung hat angehalten, ohne Grund im Register."]
     zeilen += [f"• {g[:300]}" for g in gruende[:4]]
     if len(gruende) > 4:
         zeilen.append(f"• und {len(gruende) - 4} weitere")
@@ -1978,6 +2141,8 @@ def r5_hermes_nachricht(slug, e, offen, neue_fassung):
     zeilen = ["ℹ️ ki-news: Ein Recherche-Entwurf wartet auf deine Freigabe", "", e.get("titel") or slug]
     if neue_fassung:
         zeilen += ["", "Das ist eine neue Fassung. Für die frühere Anfrage gilt Ja nicht mehr."]
+    if _r5_korr_id(e):
+        zeilen += [f"Von der Redaktion berichtigt: {(e.get('korrektur') or {}).get('grund') or ''}"]
     if gruende:
         weitere = f" (und {len(gruende) - 1} weitere)" if len(gruende) > 1 else ""
         zeilen += ["", f"Die Prüfung hat angehalten: {gruende[0][:200]}{weitere}"]
@@ -2018,10 +2183,11 @@ def r5_senden(register, jetzt_iso, senden=None, hermes=None):
     hermes = hermes or _r5_hermes
     offen = sorted((e.get("stand"), s) for s, e in register.items()
                    if isinstance(e, dict) and e.get("status") == "entwurf" and e.get("pfad") and e.get("stand")
-                   and e["stand"][:16] >= R5_AB and (e.get("r5") or {}).get("stand") != e["stand"])
+                   and e["stand"][:16] >= R5_AB and (e.get("r5") or {}).get("stand") != _r5_fassung(e))
     geaendert = False
-    for stand, slug in offen[:R5_MAX_JE_LAUF]:
+    for _, slug in offen[:R5_MAX_JE_LAUF]:
         e = register[slug]
+        stand = _r5_fassung(e)
         kurz = _r5_kurz(slug, stand)
         if not senden(r5_nachricht(slug, e, kurz)):
             print(f"[RECHERCHE] R5: Nachricht zu {slug[:60]} nicht gesendet, der naechste Lauf versucht es wieder")
@@ -2056,8 +2222,9 @@ def r5_veroeffentlichen(slug, e, jetzt_iso, heute, base=BASE):
     neu = re.sub(r'"dateModified": "[^"]*"', f'"dateModified": "{jetzt_iso}"', neu, count=1)
     neu = re.sub(r'<p class="meta"><time datetime="[^"]*">[^<]*</time>',
                  f'<p class="meta"><time datetime="{heute}">{ms._datum_de(heute)}</time>', neu, count=1)
-    if R5_VERMERK:
-        neu = neu.replace("</article>\n", f'</article>\n<p class="pruefung klein">{html.escape(R5_VERMERK)}</p>\n', 1)
+    vermerk = R5_VERMERK_BERICHTIGT if (_r5_korr_id(e) and R5_VERMERK) else R5_VERMERK
+    if vermerk:
+        neu = neu.replace("</article>\n", f'</article>\n<p class="pruefung klein">{html.escape(vermerk)}</p>\n', 1)
     ziel = base / "recherche" / f"{slug}.html"
     ziel.parent.mkdir(exist_ok=True)
     ms._schreiben_wenn_neu(ziel, neu)
@@ -2090,7 +2257,7 @@ def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None):
         if uid in (r5.get("erledigt") or []):
             continue
         titel = (e.get("titel") or slug)[:150]
-        aktuell = r5.get("kurz") == kurz and e.get("stand") == r5.get("stand")
+        aktuell = r5.get("kurz") == kurz and _r5_fassung(e) == r5.get("stand")
         if e.get("status") == "veroeffentlicht":
             ergebnis = "schon veroeffentlicht"
             text = f"ℹ️ »{titel}« ist schon veröffentlicht, es ändert sich nichts. {SITE}{e.get('pfad') or ''}"
@@ -2106,8 +2273,9 @@ def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None):
             text = f"⏸️ Bleibt liegen: »{titel}«. Kommt eine neue Fassung, schicke ich sie dir."
         elif not aktuell:
             ergebnis = "veraltet"
-            text = (f"⚠️ »{titel}« wurde inzwischen neu geschrieben, darum ist nichts veröffentlicht. "
-                    f"Die neue Fassung kommt als eigene Nachricht, bitte dort entscheiden.")
+            text = (f"⚠️ »{titel}« wurde inzwischen "
+                    + ("berichtigt" if _r5_korr_id(e) else "neu geschrieben")
+                    + ", darum ist nichts veröffentlicht. Die neue Fassung kommt als eigene Nachricht, bitte dort entscheiden.")
         else:
             try:
                 r5_veroeffentlichen(slug, e, jetzt_iso, heute, base)
@@ -2117,7 +2285,7 @@ def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None):
             else:
                 e.update(status="veroeffentlicht", pfad=f"/recherche/{slug}.html", datum=heute, stand=jetzt_iso,
                          gruende=[], freigabe={"wahl": "ja", "zeit": d.get("zeit") or "", "umgesetzt": jetzt_iso,
-                                               "entwurf_stand": r5.get("stand"),
+                                               "entwurf_stand": r5.get("stand"), "berichtigt": _r5_korr_id(e),
                                                "gruende_vorher": e.get("gruende") or []})
                 # wie entwurf_fortschreiben: Erscheinungsdatum = heute, "aktualisiert" faellt weg
                 # (sonst "aktualisiert am" in der Uebersicht und doppelt im Tageslimit)
@@ -2134,7 +2302,7 @@ def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None):
 
 
 def r5_lauf(register, jetzt=None, base=BASE, register_pfad=REGISTER):
-    """Zu Beginn jedes Laufs: erst Daniels Wahl umsetzen, dann neue Entwurfsfassungen senden. Schreibt das
+    """Zu Beginn jedes Laufs: erst Berichtigungen, dann Daniels Wahl umsetzen, dann neue Fassungen senden. Schreibt das
     Register, wenn sich etwas aenderte. Ein Fehler blockiert nie (I8)."""
     if not R5_FREIGABE or not register:
         return False
@@ -2142,7 +2310,11 @@ def r5_lauf(register, jetzt=None, base=BASE, register_pfad=REGISTER):
     jetzt_iso, heute = jetzt.isoformat(), jetzt.astimezone(BERLIN).strftime("%Y-%m-%d")
     geaendert = False
     try:
-        geaendert = r5_anwenden(register, jetzt_iso, heute, base)
+        geaendert = r5_korrigieren(register, jetzt_iso, base)       # zuerst: ein altes Ja gilt dann nicht mehr
+    except Exception as e:
+        print(f"[RECHERCHE] R5 Berichtigung: {type(e).__name__} {e}")
+    try:
+        geaendert = r5_anwenden(register, jetzt_iso, heute, base) or geaendert
     except Exception as e:
         print(f"[RECHERCHE] R5 Freigaben: {type(e).__name__} {e}")
     try:
