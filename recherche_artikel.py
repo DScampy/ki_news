@@ -263,6 +263,16 @@ R5_VERWORFEN = "verworfen"
 R5_VERMERK = ("Die automatische Prüfung hatte bei diesem Text Einwände. Die Redaktion hat ihn danach gelesen "
               "und zur Veröffentlichung freigegeben.")
 R5_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip() or "9096438"
+# R5 Hermes-Info (03.12.26, Daniel: "kann man die recherche anfrage auch mit als info schicken in den hermes chat?
+# weil ja doch schon recht viel im ki news reinkommt und ich das kaum mitbekomme"). Jede R5-Anfrage geht
+# zusaetzlich als kurze Info ueber den Hermes-Bot an Daniel. Nur ein Hinweis: Entschieden wird weiter im Chat mit
+# R5_BOT, darum stehen in der Info keine /r5-Befehle (im Hermes-Chat kaemen sie beim Hermes-Agenten an). Die Info
+# geht nur, wenn die Anfrage selbst ankam, einmal je Fassung, ohne Wiederholung. Ein Fehler aendert nichts an R5.
+# Nur sendMessage, kein getUpdates, das Hermes-Gateway am Server wird also nicht gestoert. Ohne Secret
+# HERMES_BOT_TOKEN (im Workflow als HERMES_TOKEN) passiert nichts. Kill-Switch: R5_HERMES = False.
+R5_HERMES = True
+R5_HERMES_CHAT_ID = os.environ.get("HERMES_CHAT_ID", "").strip() or R5_CHAT_ID
+R5_BOT = "@ScampyNews24_bot"
 
 VERBOTEN = ["revolutionär", "bahnbrechend", "game-changer", "gamechanger", "disruptiv",
             "paradigmenwechsel", "nie dagewesen", "synergie", "nahtlos", "tiefgreifend",
@@ -1908,21 +1918,31 @@ def _r5_kurz(slug, stand):
     return hashlib.sha1(f"{slug}|{stand}".encode("utf-8")).hexdigest()[:8]
 
 
-def _r5_telegram(text):
-    """Eine Nachricht an Daniel. True nur, wenn Telegram ok meldet. Ohne TELEGRAM_TOKEN (lokal, Test) False.
-    Wirft nie. Der Token steht nie im Log, nur Fehlerart und HTTP-Code."""
-    token = os.environ.get("TELEGRAM_TOKEN", "").strip()
+def _tg_senden(token_env, chat_id, text, name):
+    """Eine Telegram-Nachricht. True nur, wenn Telegram ok meldet, None ohne Token (lokal, Test, Secret fehlt),
+    sonst False. Wirft nie. Der Token steht nie im Log, nur Fehlerart und HTTP-Code."""
+    token = os.environ.get(token_env, "").strip()
     if not token:
-        return False
+        return None
     try:
-        daten = urllib.parse.urlencode({"chat_id": R5_CHAT_ID, "text": text[:4000],
+        daten = urllib.parse.urlencode({"chat_id": chat_id, "text": text[:4000],
                                         "disable_web_page_preview": "true"}).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=daten)
         with urllib.request.urlopen(req, timeout=20) as r:
             return json.loads(r.read()).get("ok") is True
     except Exception as e:
-        print(f"[RECHERCHE] R5 Telegram: {type(e).__name__} {getattr(e, 'code', '')}".rstrip())
+        print(f"[RECHERCHE] {name}: {type(e).__name__} {getattr(e, 'code', '')}".rstrip())
         return False
+
+
+def _r5_telegram(text):
+    """Eine Nachricht an Daniel ueber den ki-news-Bot. True nur, wenn Telegram ok meldet."""
+    return _tg_senden("TELEGRAM_TOKEN", R5_CHAT_ID, text, "R5 Telegram") is True
+
+
+def _r5_hermes(text):
+    """Die Info an Daniel ueber den Hermes-Bot. True, False oder None (ohne HERMES_TOKEN)."""
+    return _tg_senden("HERMES_TOKEN", R5_HERMES_CHAT_ID, text, "R5 Hermes")
 
 
 def _r5_zeit(stand):
@@ -1952,10 +1972,50 @@ def r5_nachricht(slug, e, kurz):
     return "\n".join(zeilen)
 
 
-def r5_senden(register, jetzt_iso, senden=None):
+def r5_hermes_nachricht(slug, e, offen, neue_fassung):
+    """Kurze Info fuer den Hermes-Chat, ohne /r5-Befehle (die gelten nur im Chat mit R5_BOT)."""
+    gruende = [str(g) for g in e.get("gruende") or []]
+    zeilen = ["ℹ️ ki-news: Ein Recherche-Entwurf wartet auf deine Freigabe", "", e.get("titel") or slug]
+    if neue_fassung:
+        zeilen += ["", "Das ist eine neue Fassung. Für die frühere Anfrage gilt Ja nicht mehr."]
+    if gruende:
+        weitere = f" (und {len(gruende) - 1} weitere)" if len(gruende) > 1 else ""
+        zeilen += ["", f"Die Prüfung hat angehalten: {gruende[0][:200]}{weitere}"]
+    zeilen += ["", f"Vorschau: {SITE}{e.get('pfad') or ''}",
+               f"Entscheiden im Chat mit {R5_BOT}: https://t.me/{R5_BOT.lstrip('@')}"]
+    if offen > 1:
+        zeilen.append(f"Dort warten gerade {offen} Entwürfe auf dich.")
+    return "\n".join(zeilen)
+
+
+def _r5_offen(register):
+    """Entwuerfe, zu denen eine Anfrage ging und noch keine Entscheidung umgesetzt ist (vielleicht zaehlt mit)."""
+    return sum(1 for e in register.values()
+               if isinstance(e, dict) and e.get("status") == "entwurf" and (e.get("r5") or {}).get("kurz"))
+
+
+def _r5_hermes_info(register, slug, e, kurz, jetzt_iso, hermes):
+    """Schickt die Info zur eben gesendeten Fassung. Wirft nie, Ergebnis nur im Log und in r5.hermes."""
+    try:
+        ok = hermes(r5_hermes_nachricht(slug, e, _r5_offen(register), bool(e["r5"].get("frueher"))))
+    except Exception as ex:
+        print(f"[RECHERCHE] R5 Hermes: {type(ex).__name__}")
+        return
+    if ok is None:
+        print("[RECHERCHE] R5 Hermes: ohne HERMES_TOKEN, keine Info")
+    elif ok:
+        e["r5"]["hermes"] = jetzt_iso
+        print(f"[RECHERCHE] R5 Hermes: Info gesendet (Code {kurz})")
+    else:
+        print(f"[RECHERCHE] R5 Hermes: Info nicht gesendet (Code {kurz}), es gibt keine Wiederholung")
+
+
+def r5_senden(register, jetzt_iso, senden=None, hermes=None):
     """Neue Entwurfsfassungen (ab R5_AB, aelteste zuerst, hoechstens R5_MAX_JE_LAUF) an Daniel. Vermerkt im
-    Eintrag unter "r5", welche Fassung mit welchem Code ging. True, wenn sich das Register aenderte."""
+    Eintrag unter "r5", welche Fassung mit welchem Code ging. Danach je Fassung die Hermes-Info (R5_HERMES).
+    True, wenn sich das Register aenderte."""
     senden = senden or _r5_telegram
+    hermes = hermes or _r5_hermes
     offen = sorted((e.get("stand"), s) for s, e in register.items()
                    if isinstance(e, dict) and e.get("status") == "entwurf" and e.get("pfad") and e.get("stand")
                    and e["stand"][:16] >= R5_AB and (e.get("r5") or {}).get("stand") != e["stand"])
@@ -1972,6 +2032,8 @@ def r5_senden(register, jetzt_iso, senden=None):
                    "erledigt": alt.get("erledigt") or [], "verlauf": alt.get("verlauf") or []}
         geaendert = True
         print(f"[RECHERCHE] R5: Entwurf zur Freigabe gesendet: {slug[:60]} (Code {kurz})")
+        if R5_HERMES:
+            _r5_hermes_info(register, slug, e, kurz, jetzt_iso, hermes)
     if len(offen) > R5_MAX_JE_LAUF:
         print(f"[RECHERCHE] R5: {len(offen) - R5_MAX_JE_LAUF} weitere Entwuerfe warten auf den naechsten Lauf")
     return geaendert
