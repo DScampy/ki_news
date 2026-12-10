@@ -1,0 +1,31 @@
+{
+  "_hinweis": "Von Hand gepflegt, nur per PR. fall_automat.py liest nur. Je Fall: kurz (Adresse /fall/<kurz>.html), name, beschreibung (Kopf der Fall-Seite), seit (erstes Datum), aktiv (false = keine Zuordnung, Seite bleibt stehen). personen: ids aus personen.json. firmen: Namen. stichwoerter: Wortteile, Gross- und Kleinschreibung egal, ä gleich ae. Ein Wort nur aus Grossbuchstaben oder Ziffern (SEC, 10-Q) zaehlt nur als ganzes Wort in genau dieser Schreibung. straenge: Stichwortgruppen, ihre Woerter zaehlen auch als Stichwoerter des Falls. ausschluss eines Strangs: Woerter, die vor dem Strang-Abgleich aus dem Text fallen (Nvidia-Affäre ist der ganze Fall). Strang eines Ereignisses aus Titel und Kurztext, eines Kapitels aus Titel und Anriss. Ein Ereignis passt, wenn sein Titel ein Stichwort UND eine Person oder Firma des Falls nennt (ein Nachname allein braucht den Kontext aus personen.json im Titel oder Kurztext). Eine Linie gehoert zum Fall, wenn mindestens 2 Ereignisse passen. Ein veroeffentlichter Recherche-Artikel gehoert dazu, wenn sein Titel passt oder seine Linie zum Fall gehoert und der Titel eine Person des Falls nennt. dazu: Artikel-Pfade, die immer dazugehoeren. ausschluss: Links, Linien-IDs oder Artikel-Pfade, die nie dazugehoeren.",
+  "version": 1,
+  "faelle": [
+    {
+      "kurz": "nvidia-huang",
+      "name": "Nvidia/Huang-Affäre",
+      "beschreibung": "Rücktritt und Rückkehr von Jensen Huang als Nvidia-Chef, Anhörungen vor dem US-Kongress, Ermittlungen zum Chip-Schmuggel über den Nvidia-Kunden Megaspeed und Huangs Affäre mit einer Managerin von Megaspeed.",
+      "seit": "2026-11-08",
+      "aktiv": true,
+      "personen": ["jensen-huang", "alice-huang", "colette-kress"],
+      "firmen": ["Nvidia", "Megaspeed"],
+      "stichwoerter": ["Megaspeed", "Exportkontroll", "Exportbeschränk", "Exportsperre", "Exportverbot", "Schmuggel", "Spion", "Skandal", "Ermittlung", "Untersuchung"],
+      "straenge": [
+        {"name": "Kongress-Anhörungen",
+         "stichwoerter": ["Kongress", "Senat", "Anhörung", "Geheimdienstausschuss", "Repräsentantenhaus", "Abgeordnete", "Gesetzgeber", "Capitol Hill"]},
+        {"name": "Anklage und Megaspeed",
+         "stichwoerter": ["Megaspeed", "Anklage", "angeklagt", "Schmuggel", "geschmuggelt", "Justiz", "Vorladung", "vorgeladen", "umgeleitet", "Umleitung"]},
+        {"name": "Quartalsbericht und Behörden",
+         "stichwoerter": ["Quartalsbericht", "10-Q", "SEC", "Börsenaufsicht", "Handelsministerium", "Commerce"]},
+        {"name": "Affäre mit früherer Megaspeed-Managerin",
+         "stichwoerter": ["Affäre", "Alice Huang", "Alice-Huang", "außerehelich", "Spionin", "Geliebte"],
+         "ausschluss": ["Nvidia-Affäre", "Huang-Affäre"]},
+        {"name": "Rücktritt und Rückkehr als Chef",
+         "stichwoerter": ["Rücktritt", "zurückgetreten", "zurücktreten", "Rückkehr", "Comeback", "wieder eingesetzt", "Wiedereinsetzung", "Interims", "Absetzung", "abgesetzt", "Entlassung", "Abgang", "Petition"]}
+      ],
+      "dazu": ["/recherche/nvidia-verliert-nach-sec-bericht-und-huang-ruecktritt-46-prozent-seit.html"],
+      "ausschluss": []
+    }
+  ]
+}
