@@ -132,6 +132,21 @@ def _de(iso):
     return ms._datum_de(iso)
 
 
+def _zuletzt_neu(ereignisse):
+    """Wann zuletzt eine frische Meldung dazukam (fuer Band und Dossier-Uebersicht): das juengste "gesehen" einer
+    Meldung, die hoechstens einen Tag aelter ist als der Tag, an dem der Automat sie sah. Alte Meldungen, die erst
+    eine Regel-Aenderung in den Fall holt, zaehlen nicht. "" ohne solche Meldung."""
+    beste = ""
+    for e in ereignisse:
+        try:
+            tag = datetime.fromisoformat(str(e["gesehen"]).replace("Z", "+00:00")).astimezone(BERLIN)
+        except (KeyError, ValueError):
+            continue
+        if e.get("d") and _tage(e["d"], tag.strftime("%Y-%m-%d")) <= 1 and e["gesehen"] > beste:
+            beste = e["gesehen"]
+    return beste
+
+
 def _de_kurz(iso):
     """10.12. statt 10.12.2026, fuer Strang-Zeilen und Kacheln."""
     d = ms._datum_de(iso)
@@ -678,7 +693,8 @@ def fall_bauen(basis, fall, personen, news, register, jetzt, bericht=False):
         "_hinweis": "Erzeugt von fall_automat.py, nicht von Hand ändern. Regeln stehen in faelle.json.",
         "kurz": kurz, "name": fall["name"], "beschreibung": fall.get("beschreibung") or "", "seit": seit,
         "seite": pfad_seite, "angelegt": alt.get("angelegt") or stand, "aktualisiert": aktualisiert,
-        "heute": heute, "anzahl_ereignisse": len(zeilen), "anzahl_meldungen": len(ereignisse),
+        "heute": heute, "zuletzt_neu": _zuletzt_neu(ereignisse),
+        "anzahl_ereignisse": len(zeilen), "anzahl_meldungen": len(ereignisse),
         "anzahl_kapitel": len(kapitel),
         "anzahl_linien": len({e["linie"] for e in ereignisse}), "linien": sorted({e["linie"] for e in ereignisse}),
         "neu_heute": neu_heute, "straenge": straenge,
@@ -1063,9 +1079,12 @@ def seite(d, kapitel, jetzt):
 
 
 def index_schreiben(basis, faelle_daten):
-    liste = [{k: d[k] for k in ("kurz", "name", "seite", "seit", "aktualisiert", "heute", "anzahl_ereignisse",
-                                "anzahl_kapitel", "anzahl_linien")}
-             | {"neu_heute": len(d["neu_heute"]), "neuestes_kapitel": (d["kapitel"][0] if d["kapitel"] else None)}
+    # beschreibung, linien, kapitel und zuletzt_neu seit 11.12. fuer Band, Linien-Seite und Dossier-Uebersicht (PR 211)
+    liste = [{k: d[k] for k in ("kurz", "name", "beschreibung", "seite", "seit", "aktualisiert", "zuletzt_neu",
+                                "heute", "anzahl_ereignisse", "anzahl_meldungen", "anzahl_kapitel", "anzahl_linien",
+                                "linien")}
+             | {"neu_heute": len(d["neu_heute"]), "neuestes_kapitel": (d["kapitel"][0] if d["kapitel"] else None),
+                "kapitel": [{k: kap.get(k) for k in ("nr", "titel", "pfad", "datum")} for kap in d["kapitel"]]}
              for d in faelle_daten]
     text = json.dumps({"_hinweis": "Erzeugt von fall_automat.py", "faelle": liste}, ensure_ascii=False, indent=1) + "\n"
     return ms._schreiben_wenn_neu(basis / ORDNER / "index.json", text)
