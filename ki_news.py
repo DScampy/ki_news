@@ -411,6 +411,14 @@ _RB_BILD = "https://dscampy.github.io/ki_news_media/"
 # Die 1600er loescht medien_aufraeumen.py nach BILDER_GROSS_TAGE (60). Rueckt eine alte, erweiterte Recherche nach
 # vorn, faellt das Bild auf das 640er zurueck, fehlt auch das, verschwindet der Bildkasten. Gleicher Text im Skript.
 _RB_FEHLER = "if(this.srcset){this.removeAttribute('srcset')}else{this.parentNode.hidden=true}"
+# Fall-Kasten (11.12.26, Plan Recherche-Faelle, Verknuepfung): Laeuft ein Fall (fall/index.json von fall_automat.py,
+# juengste Meldung hoechstens _RB_FALL_TAGE alt), zeigt die grosse Karte des Bands den Fall statt der neuesten
+# Recherche und fuehrt zur Fall-Seite. Rechts stehen dann die Recherchen ohne das neueste Kapitel. fall_automat.py
+# laeuft nach diesem Skript, das HTML zeigt darum den Fall-Stand des Vorlaufs, index.html laedt die Datei neu.
+# False = Kill-Switch, das Band zeigt wieder die neueste Recherche gross. Sofort: FALL_KASTEN in index.html.
+RECHERCHE_FALL = True
+_RB_FALL_TAGE = 7
+_RB_FALL_SEITE = re.compile(r"/fall/[a-z0-9-]+\.html")
 
 
 def _rb_zeit(iso):
@@ -443,6 +451,42 @@ def _rb_zeittext(a):
     return ("aktualisiert " + t) if _rb_aktualisiert(a) else t
 
 
+def _rb_fall_zuletzt(f):
+    """Juengste Meldung des Falls, sonst Stand des neuesten Kapitels. Pendant: fallZuletzt() im Skript."""
+    k = f.get("neuestes_kapitel") if isinstance(f.get("neuestes_kapitel"), dict) else {}
+    return _rb_zeit(f.get("zuletzt_neu")) or _rb_zeit(k.get("stand"))
+
+
+def _rb_fall(base_dir, jetzt):
+    """Der Fall mit der juengsten Meldung aus fall/index.json, wenn die hoechstens _RB_FALL_TAGE alt ist, sonst None.
+    Pendant: fall() im Recherche-Band-Skript in index.html."""
+    if not RECHERCHE_FALL:
+        return None
+    try:
+        daten = json.loads((Path(base_dir) / "fall" / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    beste, beste_zeit = None, None
+    for f in (daten.get("faelle") or []) if isinstance(daten, dict) else []:
+        if not isinstance(f, dict) or not isinstance(f.get("name"), str) or not f["name"].strip():
+            continue
+        if not _RB_FALL_SEITE.fullmatch(str(f.get("seite") or "")):
+            continue
+        z = _rb_fall_zuletzt(f)
+        if not z or jetzt - z >= timedelta(days=_RB_FALL_TAGE):
+            continue
+        if beste_zeit is None or z > beste_zeit:
+            beste, beste_zeit = f, z
+    return beste
+
+
+def _rb_zahl(v):
+    try:
+        return max(0, int(v))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _ssr_recherche_block(base_dir, jetzt=None):
     """Recherche-Band (RECHERCHE_BAND). Pendant: bauen() im Recherche-Band-Skript in index.html,
     immer zusammen aendern. Ohne Daten bleibt ein leerer, versteckter Bereich stehen, den das Skript fuellt."""
@@ -462,8 +506,9 @@ def _ssr_recherche_block(base_dir, jetzt=None):
         if pfad.startswith("/recherche/") and pfad.endswith(".html") and a.get("titel"):
             artikel.append(dict(a, pfad=pfad, bild=bild if bild.startswith(_RB_BILD) else ""))
     artikel = artikel[:_RB_ANZAHL]
+    fall = _rb_fall(base_dir, jetzt)
     leer = '    <section id="kn-recherche" class="rb" aria-labelledby="rb-titel" hidden></section>'
-    if not artikel:
+    if not artikel and not fall:
         return kopf + leer + fuss
     e = lambda t: _html.escape(str(t or ""), quote=True)
 
@@ -474,20 +519,46 @@ def _ssr_recherche_block(base_dir, jetzt=None):
                 + (f'<span class="rb-marke{" rb-marke-akt" if m == "Aktualisiert" else ""}">{m}</span>' if m else "")
                 + f'<span>{e(wort)} · {q} {"Quelle" if q == 1 else "Quellen"}</span></span>')
 
-    g = artikel[0]
-    b = g["bild"]
-    gross = (f'<a class="rb-gross" href="{e(g["pfad"])}">'
-             + (f'<span class="rb-bild"><img src="{e(b.replace("/bilder/1600/", "/bilder/640/"))}" '
+    def grossbild(b):
+        return (f'<span class="rb-bild"><img src="{e(b.replace("/bilder/1600/", "/bilder/640/"))}" '
                 f'srcset="{e(b.replace("/bilder/1600/", "/bilder/640/"))} 640w, {e(b)} 1600w" '
                 'sizes="(max-width: 1099px) 100vw, 58vw" alt="" loading="lazy" decoding="async" '
                 f'onerror="{_RB_FEHLER}"></span>' if b else "")
-             + '<span class="rb-gross-text">' + meta(g, "Eigene Recherche")
-             + f'<h3 class="rb-h">{e(g["titel"])}</h3>'
-             + (f'<span class="rb-anriss">{e(g.get("anriss"))}</span>' if g.get("anriss") else "")
-             + f'<span class="rb-fuss"><span class="rb-zeit">{e(_rb_zeittext(g))}</span>'
-             + '<span class="rb-knopf">Zur Recherche ›</span></span></span></a>')
+
+    if fall:
+        # Pendant: fallKarte() im Skript
+        k = fall.get("neuestes_kapitel") if isinstance(fall.get("neuestes_kapitel"), dict) else {}
+        b = str(k.get("bild") or "")
+        b = b if b.startswith(_RB_BILD) else ""
+        z = _rb_fall_zuletzt(fall)
+        m = "Aktualisiert" if z and timedelta(hours=-1) <= jetzt - z < timedelta(hours=24) else ""
+        n_kap, n_ev = _rb_zahl(fall.get("anzahl_kapitel")), _rb_zahl(fall.get("anzahl_ereignisse"))
+        zuletzt = _rb_zeit(fall.get("zuletzt_neu"))
+        fuss_teile = ([f"{n_ev} {'Meldung' if n_ev == 1 else 'Meldungen'}"] if n_ev else []) + (
+            ["zuletzt neu " + zuletzt.astimezone(BERLIN).strftime("%d.%m.%Y, %H:%M")] if zuletzt else [])
+        beschreibung = fall.get("beschreibung") if isinstance(fall.get("beschreibung"), str) else ""
+        kap_titel = k.get("titel") if isinstance(k.get("titel"), str) else ""
+        gross = (f'<a class="rb-gross rb-fall" href="{e(fall["seite"])}">' + grossbild(b)
+                 + '<span class="rb-gross-text"><span class="rb-meta">'
+                 + (f'<span class="rb-marke rb-marke-akt">{m}</span>' if m else "")
+                 + '<span>Laufender Fall' + (f' · {n_kap} Kapitel' if n_kap else "") + '</span></span>'
+                 + f'<h3 class="rb-h">{e(fall["name"].strip())}</h3>'
+                 + (f'<span class="rb-anriss">{e(beschreibung)}</span>' if beschreibung else "")
+                 + (f'<span class="rb-kapitel"><b>Neuestes Kapitel:</b> {e(kap_titel)}</span>' if kap_titel else "")
+                 + f'<span class="rb-fuss"><span class="rb-zeit">{e(" · ".join(fuss_teile))}</span>'
+                 + '<span class="rb-knopf">Zum Fall ›</span></span></span></a>')
+        rest = [a for a in artikel if a["pfad"] != k.get("pfad")][:_RB_ANZAHL - 1]
+    else:
+        g = artikel[0]
+        gross = (f'<a class="rb-gross" href="{e(g["pfad"])}">' + grossbild(g["bild"])
+                 + '<span class="rb-gross-text">' + meta(g, "Eigene Recherche")
+                 + f'<h3 class="rb-h">{e(g["titel"])}</h3>'
+                 + (f'<span class="rb-anriss">{e(g.get("anriss"))}</span>' if g.get("anriss") else "")
+                 + f'<span class="rb-fuss"><span class="rb-zeit">{e(_rb_zeittext(g))}</span>'
+                 + '<span class="rb-knopf">Zur Recherche ›</span></span></span></a>')
+        rest = artikel[1:]
     karten = []
-    for a in artikel[1:]:
+    for a in rest:
         b = a["bild"]
         karten.append(
             f'<a class="rb-karte" href="{e(a["pfad"])}">'
@@ -496,8 +567,9 @@ def _ssr_recherche_block(base_dir, jetzt=None):
             + '<span class="rb-karte-text">' + meta(a, "Recherche")
             + f'<h3 class="rb-h">{e(a["titel"])}</h3>'
             + f'<span class="rb-zeit">{e(_rb_zeittext(a))}</span></span></a>')
+    stand = daten.get("stand") if isinstance(daten, dict) else ""
     return (kopf
-            + f'    <section id="kn-recherche" class="rb" aria-labelledby="rb-titel" data-rb-stand="{e(daten.get("stand"))}">'
+            + f'    <section id="kn-recherche" class="rb" aria-labelledby="rb-titel" data-rb-stand="{e(stand)}">'
             + '<div class="rb-kopf"><div><p class="rb-kicker">Recherche</p>'
             + '<h2 class="rb-titel" id="rb-titel">Was wir nachrecherchiert haben</h2>'
             + '<p class="rb-text">Hintergrund zu Nachrichten, über die mehrere Medien berichten. '

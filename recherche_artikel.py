@@ -158,6 +158,18 @@ SEITEN_NACHZIEHEN = True
 # False = Kill-Switch: Die Datei wird nicht mehr erneuert, die Startseite laesst die Folie nach 48 Stunden weg.
 # Sofort abschalten geht in index.html (RECHERCHE_FOLIE = false).
 NEUESTE_FOLIE = True
+# Fall-Verweis (11.12.26, Plan Recherche-Faelle, Verknuepfung): Hat fall_automat.py einen Artikel einem Fall als
+# Kapitel zugeordnet (fall/index.json und fall/<kurz>.json), fuehrt der Kicker "Fall: <Name>" zur Fall-Seite. Unter dem Anriss steht ein Hinweis mit Kapitelnummer und, wenn es ein neueres Kapitel gibt, dessen Titel.
+# fall_automat.py laeuft nach der Recherche, seiten_nachziehen() zieht beides darum zu Beginn jedes Laufs nach.
+# False = Kill-Switch: Der naechste Lauf nimmt Kicker-Link und Hinweis aus allen Seiten wieder heraus.
+FALL_VERWEIS = True
+_FALL_START, _FALL_ENDE = "<!-- FALL:START -->", "<!-- FALL:END -->"
+_FALL_STIL = """
+.kicker a.kicker-fall{color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.fallhinweis{border:1px solid var(--linie);border-top:3px solid var(--akzent);border-radius:4px;padding:.7rem 1rem;margin:0 0 1.25rem;font-size:.9375rem}
+.fallhinweis p{margin:.25rem 0}
+.fallhinweis .fallhinweis-kopf{margin-top:0;font-size:.8125rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--akzent)}
+""".strip()
 # Recherche-Band (11.12.26, Daniel: "1 dann 2", Plan Recherche-Faelle Schritt 1): recherche/startseite.json traegt
 # die BAND_ANZAHL zuletzt veroeffentlichten oder erweiterten Recherchen. ki_news.py rendert daraus den Bereich
 # "Recherche" unter dem Aufmacher ins HTML (SSR:RECHERCHE), index.html laedt die Datei beim Oeffnen neu.
@@ -1548,6 +1560,100 @@ ul.recherchen p.text{margin:0}
 """.strip()
 
 
+_faelle_cache = {}
+
+
+def faelle_laden(base=None):
+    """Faelle aus fall/index.json, je mit Linien und Kapiteln aus fall/<kurz>.json. [] ohne Daten oder bei Fehlern."""
+    base = base or BASE
+    schluessel = str(base)
+    if schluessel in _faelle_cache:
+        return _faelle_cache[schluessel]
+    faelle = []
+    try:
+        index = json.loads((base / "fall" / "index.json").read_text(encoding="utf-8"))
+        for f in (index.get("faelle") or []) if isinstance(index, dict) else []:
+            kurz = str((f or {}).get("kurz") or "")
+            seite = str(f.get("seite") or "")
+            if not re.fullmatch(r"[a-z0-9-]+", kurz) or seite != f"/fall/{kurz}.html" or not f.get("name"):
+                continue
+            try:
+                d = json.loads((base / "fall" / f"{kurz}.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                d = {}
+            kapitel = [k for k in (d.get("kapitel") or []) if isinstance(k, dict) and k.get("pfad")]
+            faelle.append({"name": str(f["name"]).strip(), "seite": seite, "linien": set(d.get("linien") or []),
+                           "kapitel": kapitel})
+    except (OSError, ValueError, AttributeError) as ex:
+        if not isinstance(ex, FileNotFoundError):
+            print(f"[RECHERCHE] Faelle nicht lesbar: {type(ex).__name__} {ex}")
+    _faelle_cache[schluessel] = faelle
+    return faelle
+
+
+def fall_zu(pfad, faelle):
+    """(Fall, Kapitel), wenn fall_automat.py den Artikel einem Fall als Kapitel zugeordnet hat, sonst (None, None).
+    Nicht ueber die Linie: Der Automat lehnt Artikel aus Fall-Linien auch ab (Gaming-GPUs, SpaceX, Nemotron).
+    Ein neuer Artikel bekommt den Verweis darum erst im naechsten Lauf, nach seiner Zuordnung."""
+    if not FALL_VERWEIS:
+        return None, None
+    for f in faelle:
+        for k in f["kapitel"]:
+            if k.get("pfad") == pfad:
+                return f, k
+    return None, None
+
+
+def fall_hinweis(fall, kapitel, pfad):
+    """Bereich unter dem Anriss, immer mit Markern, ohne Fall leer."""
+    if not fall:
+        return _FALL_START + _FALL_ENDE
+    esc = html.escape
+    n = len(fall["kapitel"])
+    nr = (kapitel or {}).get("nr")
+    kopf = "Laufender Fall" + (f" · Kapitel {nr} von {n}" if isinstance(nr, int) and n else "")
+    teile = [f'<aside class="fallhinweis"><p class="fallhinweis-kopf">{kopf}</p>',
+             f'<p><strong>{esc(fall["name"])}</strong>. Alle Kapitel und die Zeitleiste aller Meldungen zum Fall: '
+             f'<a href="{esc(fall["seite"])}">zur Fall-Seite ›</a></p>']
+    neu = fall["kapitel"][0] if fall["kapitel"] else None
+    if neu and neu.get("pfad") != pfad and neu.get("titel"):
+        tag = str(neu.get("datum") or "")[:10]
+        teile.append(f'<p>Neuestes Kapitel{" vom " + ms._datum_de(tag) if tag else ""}: '
+                     f'<a href="{esc(neu["pfad"])}">{esc(neu["titel"])}</a></p>')
+    return _FALL_START + "".join(teile) + "</aside>" + _FALL_ENDE
+
+
+def _kicker_fall(fall):
+    return (f'<a class="kicker-fall" href="{html.escape(fall["seite"])}">Fall: {html.escape(fall["name"])}</a> · '
+            if fall else "")
+
+
+def fall_nachziehen(seite, pfad, linie, faelle):
+    """Kicker, Hinweis und Stil einer fertigen Seite auf den Stand der Faelle bringen. Ohne Treffer bleibt sie gleich."""
+    fall, kapitel = fall_zu(pfad, faelle)
+
+    def kicker(m):
+        if fall:
+            return '<p class="kicker">Recherche · ' + _kicker_fall(fall)
+        if "kicker-fall" in m.group(0):
+            return '<p class="kicker">Recherche · ' + ("Laufender Fall · " if linie else "")
+        return m.group(0)
+
+    neu = re.sub(r'<p class="kicker">Recherche · (?:Laufender Fall · |<a class="kicker-fall" href="[^"]*">[^<]*</a> · )?',
+                 kicker, seite, count=1)
+    bereich = fall_hinweis(fall, kapitel, pfad)
+    a, b = neu.find(_FALL_START), neu.find(_FALL_ENDE)
+    if a >= 0 and b > a:
+        neu = neu[:a] + bereich + neu[b + len(_FALL_ENDE):]
+    elif fall:
+        m = re.search(r'<p class="anriss">.*?</p>', neu, flags=re.S)
+        if m:
+            neu = neu[:m.end()] + bereich + neu[m.end():]
+    if fall and '<style id="fall-stil">' not in neu and "</head>" in neu:
+        neu = neu.replace("</head>", f'<style id="fall-stil">{_FALL_STIL}</style>\n</head>', 1)
+    return neu
+
+
 def _youtube_id(u):
     m = re.search(r"(?:youtube\.com/(?:watch\?v=|embed/|shorts/)|youtu\.be/)([\w-]{11})", u or "")
     return m.group(1) if m else ""
@@ -1639,6 +1745,7 @@ def rendere(a, k, quellen, karte, slug, stand, entwurf, bericht, erschienen=None
         f"<script>{ms._THEME_JS}</script>",
         f"<style>{ms._CSS}\n{_CSS_EXTRA}</style>",
         f'<script type="application/ld+json">{ld_txt}</script>',
+        f'<style id="fall-stil">{_FALL_STIL}</style>',
         "</head>", "<body>",
         ms._KOPF,
         "<main>", "<article>",
@@ -1647,13 +1754,16 @@ def rendere(a, k, quellen, karte, slug, stand, entwurf, bericht, erschienen=None
         teile.append('<div class="entwurf"><strong>Entwurf, nicht veröffentlicht.</strong> Die automatische '
                      'Prüfung hat diesen Text angehalten:<ul>' +
                      "".join(f"<li>{esc(b)}</li>" for b in bericht) + "</ul></div>")
+    fall, fall_kap = fall_zu(pfad, faelle_laden())
     teile += [
-        f'<p class="kicker">Recherche · ' + ("Laufender Fall · " if k.get("linie") else "")
+        f'<p class="kicker">Recherche · '
+        + (_kicker_fall(fall) if fall else ("Laufender Fall · " if k.get("linie") else ""))
         + f'{n_medien} Quellen' + (" + Herstellerseite" if r else "") + "</p>",
         f'<p class="meta"><time datetime="{datum}">{ms._datum_de(datum)}</time>'
         + (f" · {esc(vermerk)}" if vermerk else "") + "</p>",
         f"<h1>{esc(a['titel'])}</h1>",
         f'<p class="anriss">{esc(a["anriss"])}</p>',
+        fall_hinweis(fall, fall_kap, pfad),
     ]
     vg = k.get("vorgaenger_info") or {}
     if vg.get("pfad"):
@@ -1864,6 +1974,7 @@ def seiten_nachziehen(register, base=BASE):
             for l in ms._links(n):
                 nach_link.setdefault(l, n)
         geaendert = 0
+        faelle = faelle_laden(base)
         for slug, e in sorted(register.items()):
             if e.get("status") != "veroeffentlicht":
                 continue
@@ -1879,6 +1990,7 @@ def seiten_nachziehen(register, base=BASE):
                              f'<p class="meta"><time datetime="{tag}">{ms._datum_de(tag)}</time>', neu, count=1)
             if FORMAT_R4:
                 neu = _bild_nachziehen(neu, e, karten, nach_link)
+            neu = fall_nachziehen(neu, f"/recherche/{slug}.html", e.get("linie"), faelle)
             if neu != seite and ms._schreiben_wenn_neu(pfad, neu):
                 geaendert += 1
                 print(f"[RECHERCHE] Seite nachgezogen: recherche/{slug}.html")

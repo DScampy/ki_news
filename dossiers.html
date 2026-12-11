@@ -1555,6 +1555,16 @@
         transition-duration: 0.01ms !important;
       }
     }
+    /* Laufende Faelle (11.12.26): aus fall/index.json, ohne Fall bleibt der Bereich versteckt */
+    .px-faelle{margin:0 0 28px}
+    .px-faelle[hidden]{display:none}
+    .px-fall{display:block;padding:18px 20px;border:1px solid currentColor;border-left-width:4px;border-radius:6px;color:inherit;text-decoration:none}
+    .px-fall + .px-fall{margin-top:12px}
+    .px-fall-kicker{margin:0 0 4px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+    .px-fall h2{margin:0 0 6px;font-size:clamp(1.3rem,1.1rem + .8vw,1.8rem);line-height:1.15}
+    .px-fall p{margin:0 0 6px;font-size:15px;line-height:1.45}
+    .px-fall-link{text-decoration:underline;text-underline-offset:3px;font-weight:600}
+    .px-fall:focus-visible{outline:2px solid currentColor;outline-offset:2px}
   </style>
   <link rel="icon" type="image/png" href="s-logo.png"/>
   <link rel="stylesheet" href="assets/ki-zeitung.css"><!-- Nachrichten-Look 01.11.26 -->
@@ -1812,6 +1822,52 @@
           <span id="px-data-status" role="status">Daten werden abgerufen</span>
         </div>
       </section>
+
+      <section id="px-faelle" class="px-faelle" aria-label="Laufende Fälle" hidden></section>
+      <script>
+        /* Laufende Faelle (11.12.26, Plan Recherche-Faelle): ein Kasten je Fall mit Link zur Fall-Seite.
+           Kill-Switch: FAELLE_KASTEN = false. */
+        (function () {
+          var FAELLE_KASTEN = true;
+          var box = document.getElementById("px-faelle");
+          if (!FAELLE_KASTEN || !box) return;
+          function el(tag, cls, text) {
+            var n = document.createElement(tag);
+            if (cls) n.className = cls;
+            if (text) n.textContent = text;
+            return n;
+          }
+          function zahl(v) { var n = parseInt(v, 10); return isFinite(n) && n > 0 ? n : 0; }
+          function tag(iso) {
+            var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+            return m ? m[3] + "." + m[2] + "." + m[1] : "";
+          }
+          fetch("fall/index.json", { cache: "no-cache" })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (daten) {
+              var liste = (daten && Array.isArray(daten.faelle) ? daten.faelle : []).filter(function (f) {
+                return f && typeof f.name === "string" && f.name.trim() && typeof f.seite === "string" &&
+                  /^\/fall\/[a-z0-9-]+\.html$/.test(f.seite);
+              });
+              if (!liste.length) return;
+              liste.forEach(function (f) {
+                var a = el("a", "px-fall"), seit = tag(f.seit), teile = [];
+                var nEv = zahl(f.anzahl_ereignisse), nLin = zahl(f.anzahl_linien), nKap = zahl(f.anzahl_kapitel);
+                a.href = f.seite;
+                a.appendChild(el("p", "px-fall-kicker", "Laufender Fall" + (seit ? " · seit " + seit : "")));
+                a.appendChild(el("h2", "", f.name.trim()));
+                if (typeof f.beschreibung === "string" && f.beschreibung) a.appendChild(el("p", "", f.beschreibung));
+                if (nEv) teile.push(nEv + " Meldungen" + (nLin ? " aus " + nLin + " Zeitlinien" : ""));
+                if (nKap) teile.push(nKap + " eigene Recherchen");
+                if (teile.length) a.appendChild(el("p", "", teile.join(", ") + " auf einer Seite."));
+                a.appendChild(el("span", "px-fall-link", "Zur Fall-Seite ›"));
+                box.appendChild(a);
+              });
+              box.hidden = false;
+            })
+            .catch(function () {});
+        })();
+      </script>
 
       <div class="px-section-head">
         <div>
