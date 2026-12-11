@@ -2669,7 +2669,7 @@ html.light .ki-card:not(:has(img)){--map-opacity:0.35;--flag-opacity:0.32;}
         var k = f.neuestes_kapitel && typeof f.neuestes_kapitel === "object" ? f.neuestes_kapitel : {};
         var b = typeof k.bild === "string" && k.bild.indexOf(BILD) === 0 ? k.bild : "";
         var z = fallZuletzt(f), d = z === null ? null : Date.now() - z;
-        var nKap = zahl(f.anzahl_kapitel), nEv = zahl(f.anzahl_ereignisse), zuletzt = zeit(f.zuletzt_neu), teile = [];
+        var nKap = zahl(f.anzahl_kapitel), nEv = zahl(f.anzahl_meldungen || f.anzahl_ereignisse), zuletzt = zeit(f.zuletzt_neu), teile = [];
         link.href = f.seite;
         if (b) {
           var rahmen = el("span", "rb-bild"), i = bild(b.replace("/bilder/1600/", "/bilder/640/"));

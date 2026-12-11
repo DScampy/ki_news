@@ -1852,7 +1852,7 @@
               if (!liste.length) return;
               liste.forEach(function (f) {
                 var a = el("a", "px-fall"), seit = tag(f.seit), teile = [];
-                var nEv = zahl(f.anzahl_ereignisse), nLin = zahl(f.anzahl_linien), nKap = zahl(f.anzahl_kapitel);
+                var nEv = zahl(f.anzahl_meldungen || f.anzahl_ereignisse), nLin = zahl(f.anzahl_linien), nKap = zahl(f.anzahl_kapitel);
                 a.href = f.seite;
                 a.appendChild(el("p", "px-fall-kicker", "Laufender Fall" + (seit ? " · seit " + seit : "")));
                 a.appendChild(el("h2", "", f.name.trim()));

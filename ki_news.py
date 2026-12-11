@@ -532,7 +532,9 @@ def _ssr_recherche_block(base_dir, jetzt=None):
         b = b if b.startswith(_RB_BILD) else ""
         z = _rb_fall_zuletzt(fall)
         m = "Aktualisiert" if z and timedelta(hours=-1) <= jetzt - z < timedelta(hours=24) else ""
-        n_kap, n_ev = _rb_zahl(fall.get("anzahl_kapitel")), _rb_zahl(fall.get("anzahl_ereignisse"))
+        n_kap = _rb_zahl(fall.get("anzahl_kapitel"))
+        # alle Meldungen, auch die mit "auch bei" gebuendelten (PR 212), aeltere Dateien kennen nur anzahl_ereignisse
+        n_ev = _rb_zahl(fall.get("anzahl_meldungen") or fall.get("anzahl_ereignisse"))
         zuletzt = _rb_zeit(fall.get("zuletzt_neu"))
         fuss_teile = ([f"{n_ev} {'Meldung' if n_ev == 1 else 'Meldungen'}"] if n_ev else []) + (
             ["zuletzt neu " + zuletzt.astimezone(BERLIN).strftime("%d.%m.%Y, %H:%M")] if zuletzt else [])
