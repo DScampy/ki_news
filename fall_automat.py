@@ -1079,12 +1079,13 @@ def seite(d, kapitel, jetzt):
 
 
 def index_schreiben(basis, faelle_daten):
-    # beschreibung, linien, kapitel und zuletzt_neu seit 11.12. fuer Band, Linien-Seite und Dossier-Uebersicht (PR 211)
-    liste = [{k: d[k] for k in ("kurz", "name", "beschreibung", "seite", "seit", "aktualisiert", "zuletzt_neu",
-                                "heute", "anzahl_ereignisse", "anzahl_meldungen", "anzahl_kapitel", "anzahl_linien",
-                                "linien")}
-             | {"neu_heute": len(d["neu_heute"]), "neuestes_kapitel": (d["kapitel"][0] if d["kapitel"] else None),
-                "kapitel": [{k: kap.get(k) for k in ("nr", "titel", "pfad", "datum")} for kap in d["kapitel"]]}
+    # Bestehende Felder wie in PR 209. Seit 11.12. dazu fuer die Verknuepfung (PR 211), die nur diese Datei liest:
+    # beschreibung, linien (Linien-IDs), kapitel (Artikel-Pfade, neueste zuerst), anzahl_meldungen, zuletzt_neu.
+    liste = [{k: d[k] for k in ("kurz", "name", "seite", "seit", "aktualisiert", "heute", "anzahl_ereignisse",
+                                "anzahl_kapitel", "anzahl_linien")}
+             | {"neu_heute": len(d["neu_heute"]), "neuestes_kapitel": (d["kapitel"][0] if d["kapitel"] else None)}
+             | {"beschreibung": d["beschreibung"], "linien": d["linien"], "kapitel": [k["pfad"] for k in d["kapitel"]],
+                "anzahl_meldungen": d["anzahl_meldungen"], "zuletzt_neu": d["zuletzt_neu"]}
              for d in faelle_daten]
     text = json.dumps({"_hinweis": "Erzeugt von fall_automat.py", "faelle": liste}, ensure_ascii=False, indent=1) + "\n"
     return ms._schreiben_wenn_neu(basis / ORDNER / "index.json", text)
