@@ -1360,6 +1360,12 @@
         transition-duration: 0.01ms !important;
       }
     }
+    /* Fall-Hinweis (11.12.26): Linie gehoert zu einem Fall (fall/index.json) */
+    .px-fall-hinweis{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:14px 0 4px;padding:10px 14px;
+      border:1px solid currentColor;border-left-width:4px;border-radius:4px;color:inherit;text-decoration:none;font-size:15px;line-height:1.4}
+    .px-fall-hinweis strong{font-weight:700}
+    .px-fall-hinweis span:last-child{text-decoration:underline;text-underline-offset:3px}
+    .px-fall-hinweis:focus-visible{outline:2px solid currentColor;outline-offset:2px}
   </style>
   <link rel="icon" type="image/png" href="s-logo.png"/>
 <link rel="stylesheet" href="assets/ki-zeitung.css"><!-- Nachrichten-Look 01.11.26 -->
@@ -1866,6 +1872,41 @@
         return ref;
       }
 
+      /* Fall-Hinweis (11.12.26, Plan Recherche-Faelle): gehoert die Linie zu einem Fall, fuehrt ein Kasten im Kopf zur
+         Fall-Seite. Linien aus fall/index.json, aeltere Dateien ohne "linien" aus fall/<kurz>.json.
+         Kill-Switch: FALL_HINWEIS = false. */
+      var FALL_HINWEIS = true;
+      var faellePromise = null;
+      function faelleLaden() {
+        if (!faellePromise) {
+          faellePromise = fetchJSON("fall/index.json", 9000).then(function (daten) {
+            var liste = daten && Array.isArray(daten.faelle) ? daten.faelle : [];
+            return Promise.all(liste.filter(function (f) {
+              return f && typeof f.name === "string" && f.name.trim() && typeof f.kurz === "string" &&
+                /^[a-z0-9-]+$/.test(f.kurz) && f.seite === "/fall/" + f.kurz + ".html";
+            }).map(function (f) {
+              if (Array.isArray(f.linien)) return { name: f.name.trim(), seite: f.seite, linien: f.linien };
+              return fetchJSON("fall/" + f.kurz + ".json", 12000).then(function (d) {
+                return { name: f.name.trim(), seite: f.seite, linien: d && Array.isArray(d.linien) ? d.linien : [] };
+              }).catch(function () { return { name: f.name.trim(), seite: f.seite, linien: [] }; });
+            }));
+          }).catch(function () { return []; });
+        }
+        return faellePromise;
+      }
+      function fallHinweis(lineId, ziel, vor) {
+        if (!FALL_HINWEIS) return;
+        faelleLaden().then(function (faelle) {
+          var f = faelle.find(function (x) { return x.linien.indexOf(lineId) !== -1; });
+          if (!f || !vor.parentNode || getDossierId() !== lineId) return;
+          var a = make("a", "px-fall-hinweis");
+          a.href = f.seite;
+          a.append(make("span", "", "Teil des Falls"), make("strong", "", f.name),
+            make("span", "", "Alle Zeitlinien und Recherchen auf einer Seite ›"));
+          ziel.insertBefore(a, vor);
+        });
+      }
+
       function createIntro(line, lineId, entries) {
         var section = make("section", "px-dossier-intro");
         var grid = make("div", "px-intro-grid");
@@ -1913,6 +1954,7 @@
         });
 
         left.append(eyebrow, title, lead, meta, start);
+        fallHinweis(lineId, left, start);
 
         var map = make("div", "px-line-map");
         var mapLabel = make("div", "px-map-label", "Linienbild");

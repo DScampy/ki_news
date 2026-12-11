@@ -2527,6 +2527,9 @@ html.light .ki-card:not(:has(img)){--map-opacity:0.35;--flag-opacity:0.32;}
       #kn-recherche .rb-h{margin:0;font:600 18px/1.25 var(--ki-serif,Georgia,serif);color:var(--rb-tinte)}
       #kn-recherche .rb-gross .rb-h{font-size:clamp(1.35rem,1.1rem + .8vw,1.9rem);line-height:1.15}
       #kn-recherche .rb-anriss{font-size:16px;line-height:1.5;color:var(--rb-grau)}
+      #kn-recherche .rb-fall{border-top:3px solid var(--rb-akzent)}
+      #kn-recherche .rb-kapitel{font-size:15px;line-height:1.45;color:var(--rb-tinte)}
+      #kn-recherche .rb-kapitel b{font-weight:600;color:var(--rb-akzent)}
       #kn-recherche .rb-fuss{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-top:4px}
       #kn-recherche .rb-zeit{font-size:13px;line-height:1.35;color:var(--rb-grau)}
       #kn-recherche .rb-knopf{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;font:600 15px/1 var(--ki-sans,"Work Sans",sans-serif);color:var(--rb-auf-akzent);background:var(--rb-akzent)}
@@ -2560,9 +2563,12 @@ html.light .ki-card:not(:has(img)){--map-opacity:0.35;--flag-opacity:0.32;}
     <script>
     /* Recherche-Band (11.12.26): laedt recherche/startseite.json beim Oeffnen neu, damit der Bereich nicht einen
        Lauf hinterherhaengt, und setzt "Neu" oder "Aktualisiert" nach der echten Uhrzeit. Pendant:
-       _ssr_recherche_block() in ki_news.py, immer zusammen aendern. Kill-Switch sofort: RECHERCHE_BAND = false. */
+       _ssr_recherche_block() in ki_news.py, immer zusammen aendern. Kill-Switch sofort: RECHERCHE_BAND = false.
+       Fall-Kasten (11.12.26): laeuft ein Fall (fall/index.json), steht er gross. FALL_KASTEN = false schaltet ihn ab. */
     (function () {
       var RECHERCHE_BAND = true;
+      var FALL_KASTEN = true;
+      var FALL_TAGE = 7;
       var sec = document.getElementById("kn-recherche");
       if (!sec) return;
       if (!RECHERCHE_BAND) { sec.hidden = true; return; }
@@ -2638,7 +2644,66 @@ html.light .ki-card:not(:has(img)){--map-opacity:0.35;--flag-opacity:0.32;}
         link.appendChild(text);
         return link;
       }
-      function bauen(daten) {
+      function zahl(v) { var n = parseInt(v, 10); return isFinite(n) && n > 0 ? n : 0; }
+      /* Pendant: _rb_fall_zuletzt() und _rb_fall() in ki_news.py */
+      function fallZuletzt(f) {
+        var k = f.neuestes_kapitel && typeof f.neuestes_kapitel === "object" ? f.neuestes_kapitel : {};
+        var z = zeit(f.zuletzt_neu);
+        return z !== null ? z : zeit(k.stand);
+      }
+      function fall(daten) {
+        var beste = null, besteZeit = null;
+        if (!FALL_KASTEN || !daten || !Array.isArray(daten.faelle)) return null;
+        daten.faelle.forEach(function (f) {
+          if (!f || typeof f.name !== "string" || !f.name.trim()) return;
+          if (typeof f.seite !== "string" || !/^\/fall\/[a-z0-9-]+\.html$/.test(f.seite)) return;
+          var z = fallZuletzt(f);
+          if (z === null || Date.now() - z >= FALL_TAGE * 86400000) return;
+          if (besteZeit === null || z > besteZeit) { beste = f; besteZeit = z; }
+        });
+        return beste;
+      }
+      /* Pendant: der Zweig "if fall" in _ssr_recherche_block() */
+      function fallKarte(f) {
+        var link = el("a", "rb-gross rb-fall"), text = el("span", "rb-gross-text"), fuss = el("span", "rb-fuss");
+        var k = f.neuestes_kapitel && typeof f.neuestes_kapitel === "object" ? f.neuestes_kapitel : {};
+        var b = typeof k.bild === "string" && k.bild.indexOf(BILD) === 0 ? k.bild : "";
+        var z = fallZuletzt(f), d = z === null ? null : Date.now() - z;
+        var nKap = zahl(f.anzahl_kapitel), nEv = zahl(f.anzahl_meldungen || f.anzahl_ereignisse), zuletzt = zeit(f.zuletzt_neu), teile = [];
+        link.href = f.seite;
+        if (b) {
+          var rahmen = el("span", "rb-bild"), i = bild(b.replace("/bilder/1600/", "/bilder/640/"));
+          i.srcset = b.replace("/bilder/1600/", "/bilder/640/") + " 640w, " + b + " 1600w";
+          i.sizes = "(max-width: 1099px) 100vw, 58vw";
+          rahmen.appendChild(i);
+          link.appendChild(rahmen);
+        }
+        var m = el("span", "rb-meta");
+        if (d !== null && d >= -3600000 && d < 86400000) m.appendChild(el("span", "rb-marke rb-marke-akt", "Aktualisiert"));
+        m.appendChild(el("span", "", "Laufender Fall" + (nKap ? " · " + nKap + " Kapitel" : "")));
+        text.appendChild(m);
+        text.appendChild(el("h3", "rb-h", f.name.trim()));
+        if (typeof f.beschreibung === "string" && f.beschreibung) text.appendChild(el("span", "rb-anriss", f.beschreibung));
+        if (typeof k.titel === "string" && k.titel) {
+          var kap = el("span", "rb-kapitel");
+          kap.appendChild(el("b", "", "Neuestes Kapitel:"));
+          kap.appendChild(document.createTextNode(" " + k.titel));
+          text.appendChild(kap);
+        }
+        if (nEv) teile.push(nEv + (nEv === 1 ? " Meldung" : " Meldungen"));
+        if (zuletzt !== null) {
+          try {
+            teile.push("zuletzt neu " + new Date(zuletzt).toLocaleString("de-DE", { timeZone: "Europe/Berlin",
+              day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }));
+          } catch (x) {}
+        }
+        fuss.appendChild(el("span", "rb-zeit", teile.join(" · ")));
+        fuss.appendChild(el("span", "rb-knopf", "Zum Fall ›"));
+        text.appendChild(fuss);
+        link.appendChild(text);
+        return { karte: link, pfad: k.pfad };
+      }
+      function bauen(daten, faelle) {
         var liste = (daten && Array.isArray(daten.artikel) ? daten.artikel : []).filter(function (a) {
           return a && typeof a.titel === "string" && a.titel && typeof a.pfad === "string" &&
             a.pfad.indexOf("/recherche/") === 0 && /\.html$/.test(a.pfad);
@@ -2647,7 +2712,8 @@ html.light .ki-card:not(:has(img)){--map-opacity:0.35;--flag-opacity:0.32;}
           return { titel: a.titel, anriss: typeof a.anriss === "string" ? a.anriss : "", pfad: a.pfad,
             erst: a.erst, letzt: a.letzt, quellen: a.quellen, bild: b };
         });
-        if (!liste.length) return false;
+        var f = fall(faelle);
+        if (!liste.length && !f) return false;
         var kopf = el("div", "rb-kopf"), links = el("div"), alle = el("a", "rb-alle", "Alle Recherchen ›");
         var h = el("h2", "rb-titel", "Was wir nachrecherchiert haben");
         h.id = "rb-titel";
@@ -2658,21 +2724,36 @@ html.light .ki-card:not(:has(img)){--map-opacity:0.35;--flag-opacity:0.32;}
         alle.href = "/recherche/";
         kopf.appendChild(links);
         kopf.appendChild(alle);
-        var raster = el("div", "rb-raster");
-        raster.appendChild(gross(liste[0]));
-        if (liste.length > 1) {
+        var raster = el("div", "rb-raster"), weitere;
+        if (f) {
+          var fk = fallKarte(f);
+          raster.appendChild(fk.karte);
+          weitere = liste.filter(function (a) { return a.pfad !== fk.pfad; }).slice(0, 3);
+        } else {
+          raster.appendChild(gross(liste[0]));
+          weitere = liste.slice(1);
+        }
+        if (weitere.length) {
           var rest = el("div", "rb-liste");
-          liste.slice(1).forEach(function (a) { rest.appendChild(karte(a)); });
+          weitere.forEach(function (a) { rest.appendChild(karte(a)); });
           raster.appendChild(rest);
         }
         sec.replaceChildren(kopf, raster);
-        if (daten.stand) sec.setAttribute("data-rb-stand", String(daten.stand));
+        if (daten && daten.stand) sec.setAttribute("data-rb-stand", String(daten.stand));
         sec.hidden = false;
         return true;
       }
-      fetch("recherche/startseite.json", { cache: "no-cache" })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(bauen)
+      /* Beide Dateien muessen kommen, sonst bleibt der Stand aus dem HTML. Fehlt fall/index.json (404), gibt es
+         keinen Fall. */
+      function holen(pfad, leerBei404) {
+        return fetch(pfad, { cache: "no-cache" }).then(function (r) {
+          if (r.status === 404 && leerBei404) return {};
+          if (!r.ok) throw new Error(pfad);
+          return r.json();
+        });
+      }
+      Promise.all([holen("recherche/startseite.json", false), FALL_KASTEN ? holen("fall/index.json", true) : {}])
+        .then(function (x) { bauen(x[0], x[1]); })
         .catch(function () {});
     })();
     </script>
