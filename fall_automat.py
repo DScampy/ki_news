@@ -12,16 +12,23 @@ Eingaben (nur lesen):
 - personen.json, personen/cache.json   Beteiligte, Fotos (nur freigegebene, wie personen_automat.py)
 
 Regeln (stehen auch in faelle.json unter _hinweis):
-- Ein Ereignis passt, wenn sein Titel ein Stichwort des Falls UND eine Person oder Firma des Falls nennt.
-- Eine Linie gehoert zum Fall, wenn mindestens LINIE_MIN_TREFFER Ereignisse passen. Dann zaehlen alle ihre
-  Ereignisse, die ein Stichwort oder eine Person nennen (nur "Nvidia" allein reicht nicht, sonst kaeme
-  "Nvidia kuerzt Gaming-GPUs" aus einer gemischten Linie mit). Was das Dossier der Linie als abseits markiert
-  hat, kommt nur ueber die strenge Regel.
+- Ein Ereignis passt, wenn sein Titel ein Stichwort UND eine Person, Umschreibung (Nvidia-Chef, Teter) oder
+  Kern-Firma (Megaspeed) nennt, oder ein Fallwort (Affaere, Anhoerung, Ruecktritt) UND eine Firma des Falls.
+  Eine breite Firma (firmen_breit, Nvidia) mit einem allgemeinen Stichwort (Exportkontrolle, Schmuggel)
+  reicht seit dem 11.12. nicht mehr (FALLWOERTER_PFLICHT), sonst kam "Chinesische Tech-Unternehmen wollen
+  an Nvidia-Chips, um Exportkontrollen zu umgehen" in den Fall.
+- Eine Linie gehoert zum Fall, wenn mindestens LINIE_MIN_TREFFER Ereignisse passen. Dann zaehlen auch ihre
+  Ereignisse mit Person, Umschreibung oder Fallwort allein. Ein allgemeines Stichwort allein reicht nicht,
+  die Linien sind oft gemischt. Was das Dossier der Linie als abseits markiert hat, kommt nur ueber die
+  strenge Regel.
 - Passende Ereignisse aus anderen Linien kommen einzeln dazu (EINZELNE_EREIGNISSE).
-- Ein veroeffentlichter Recherche-Artikel gehoert dazu, wenn sein Titel passt, oder wenn seine Linie zum Fall
-  gehoert und der Titel eine Person des Falls nennt, oder wenn er in "dazu" steht. Der Anriss zaehlt nicht:
-  "Nvidia kuendigt Nemotron 4 an" nennt dort die Affaere und gehoert trotzdem nicht zum Fall.
+- Ein veroeffentlichter Recherche-Artikel gehoert dazu, wenn sein Titel passt, oder wenn auf seiner Linie
+  mindestens ein Ereignis passt und der Titel eine Person oder ein Stichwort mit einer Firma des Falls nennt,
+  oder wenn er in "dazu" steht. Der Anriss zaehlt nicht: "Nvidia kuendigt Nemotron 4 an" nennt dort die
+  Affaere und gehoert trotzdem nicht zum Fall.
 - "ausschluss" in faelle.json schlaegt alles.
+- Dieselbe Meldung mehrerer Medien am gleichen Tag wird eine Zeile mit "auch bei" (BUENDELN), Kacheln mit
+  gleicher Zahl und Einheit erscheinen einmal (KACHEL_DOPPEL).
 
 Ausgaben (einziger Schreiber, I5):
 - fall/<kurz>.json   Gedaechtnis und Daten fuer die Startseite. news.json haelt nur die aktuellen Linien, darum
@@ -38,9 +45,12 @@ Kill-Switch FAELLE = False: der Schritt tut nichts, vorhandene Seiten bleiben st
 
 import argparse
 import html
+import itertools
 import json
+import math
 import re
 import sys
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -62,6 +72,12 @@ KACHELN_JE_KAPITEL = 3
 ZEITLEISTE_OFFEN_TAGE = 7        # so viele Tage stehen offen, aeltere liegen in einem Klappbereich
 NEU_HEUTE_MAX = 5                # Eintraege im Kasten "Neu heute", der Rest steht in der Zeitleiste
 DOPPEL_AEHNLICH = 0.5            # Wortanteil, ab dem zwei Titel desselben Mediums am selben Tag doppelt sind
+# Nachbesserung 11.12.26 (Daniel: "Beide Stellen auch die doppelten"), je Punkt ein Schalter:
+KACHEL_DOPPEL = True             # Kacheln mit gleicher Zahl und Einheit nur einmal ("fast 12 Stunden" = "rund 12 Stunden")
+FALLWOERTER_PFLICHT = True       # eine breite Firma (Nvidia) reicht nur mit einem Fallwort, nicht mit jedem Stichwort
+BUENDELN = True                  # gleiche Meldung verschiedener Medien am gleichen Tag: eine Zeile mit "auch bei"
+BUENDEL_AEHNLICH = 0.40          # Aehnlichkeit von Titel und Kurztext (seltene Woerter zaehlen mehr), ab der zwei eins sind
+BUENDEL_AEHNLICH_K = 0.25        # gilt, wenn HuggingNews beide demselben Ereignis zuordnet (gleiche Linie, gleiches k)
 
 BASE = Path(__file__).resolve().parent
 SITE = "https://ki-news.live"
@@ -174,7 +190,10 @@ class Regeln:
             if p and p.get("schutz") != "gesperrt":
                 self.personen.append((pid, p, _Person(p)))
         self.firmen = [(f, _norm(f)) for f in fall.get("firmen") or [] if str(f).strip()]
-        woerter = list(fall.get("stichwoerter") or [])
+        self.breit = {_norm(f) for f in fall.get("firmen_breit") or [] if str(f).strip()}
+        self.fallwoerter = [x for x in (_wort(w) for w in dict.fromkeys(fall.get("fallwoerter") or [])) if x]
+        self.umschreibungen = [x for x in (_wort(w) for w in dict.fromkeys(fall.get("umschreibungen") or [])) if x]
+        woerter = list(fall.get("stichwoerter") or []) + list(fall.get("fallwoerter") or [])
         self.straenge = []
         for s in fall.get("straenge") or []:
             pr = [x for x in (_wort(w) for w in s.get("stichwoerter") or []) if x]
@@ -194,9 +213,26 @@ class Regeln:
         n = _norm(text)
         return [f for f, nf in self.firmen if nf in n]
 
-    def hat_stichwort(self, text):
+    def kern_firmen_in(self, text):
+        """Firmen, die nur zu diesem Fall gehoeren (Megaspeed). Breite Firmen (Nvidia) zaehlen hier nicht."""
         n = _norm(text)
-        return any(p(text, n) for p in self.stich)
+        return [f for f, nf in self.firmen if nf in n and nf not in self.breit]
+
+    @staticmethod
+    def _hat(pruefer, text):
+        n = _norm(text)
+        return any(p(text, n) for p in pruefer)
+
+    def hat_stichwort(self, text):
+        return self._hat(self.stich, text)
+
+    def hat_fallwort(self, text):
+        return self._hat(self.fallwoerter, text)
+
+    def wer(self, text, umfeld=None):
+        """Person des Falls, Umschreibung einer Person (Nvidia-Chef, Teter) oder Kern-Firma."""
+        return bool(self.personen_in(text, umfeld) or self._hat(self.umschreibungen, text)
+                    or self.kern_firmen_in(text))
 
     def straenge_in(self, text):
         """Straenge, deren Woerter im Text stehen. "ausschluss" eines Strangs wird vorher entfernt
@@ -212,12 +248,23 @@ class Regeln:
         return out
 
     def passt(self, text, umfeld=None):
-        """Streng: Stichwort UND (Person oder Firma)."""
-        return self.hat_stichwort(text) and bool(self.personen_in(text, umfeld) or self.firmen_in(text))
+        """Streng: Stichwort UND (Person, Umschreibung oder Kern-Firma), oder Fallwort UND breite Firma.
+        "Chinesische Tech-Unternehmen wollen an Nvidia-Chips, um Exportkontrollen zu umgehen" passt nicht mehr:
+        Nvidia plus allgemeines Stichwort reicht nicht. Ohne FALLWOERTER_PFLICHT: Stichwort UND (Person oder Firma)."""
+        if not FALLWOERTER_PFLICHT:
+            return self.hat_stichwort(text) and bool(self.personen_in(text, umfeld) or self.firmen_in(text))
+        if self.hat_stichwort(text) and self.wer(text, umfeld):
+            return True
+        return self.hat_fallwort(text) and bool(self.firmen_in(text))
 
     def lose(self, text, umfeld=None):
-        """Fuer Ereignisse aus Linien des Falls: Stichwort oder Person."""
-        return self.hat_stichwort(text) or bool(self.personen_in(text, umfeld))
+        """Fuer Ereignisse aus Linien des Falls: Person, Umschreibung oder Fallwort, eine Firma nur mit Stichwort.
+        Ein allgemeines Stichwort allein reicht nicht, die Linien sind oft gemischt (US-China-Chips).
+        Ohne FALLWOERTER_PFLICHT: Stichwort oder Person."""
+        if not FALLWOERTER_PFLICHT:
+            return self.hat_stichwort(text) or bool(self.personen_in(text, umfeld))
+        return bool(self.personen_in(text, umfeld) or self._hat(self.umschreibungen, text) or self.hat_fallwort(text)
+                    or (self.hat_stichwort(text) and self.kern_firmen_in(text)))
 
 
 # ── Quellen ──────────────────────────────────────────────────────────────────
@@ -321,6 +368,9 @@ def zuordnen(fall, regeln, pool, abseits, register):
         if regeln.passt(e["t"], _umfeld(e)):
             treffer.setdefault(e["linie"], []).append(e)
     linien = {lid for lid, es in treffer.items() if len(es) >= LINIE_MIN_TREFFER}
+    # fuer eigene Artikel reicht eine Linie mit einem passenden Ereignis ("Nvidia verpasst Frist fuer den
+    # Quartalsbericht" liegt auf einer Linie, deren einziges Ereignis Huangs Aussage zu Megaspeed ist)
+    artikel_linien = linien | (set(treffer) if FALLWOERTER_PFLICHT else set())
     grenz_linien = {lid: es for lid, es in treffer.items() if len(es) < LINIE_MIN_TREFFER}
 
     artikel, abgelehnt = [], []
@@ -337,7 +387,12 @@ def zuordnen(fall, regeln, pool, abseits, register):
             grund = "dazu"
         elif regeln.passt(titel, umfeld):
             grund = "Titel"
-        elif r.get("linie") in linien and r.get("linie") not in aus and regeln.personen_in(titel, umfeld):
+        elif r.get("linie") in artikel_linien and r.get("linie") not in aus and (
+                regeln.personen_in(titel, umfeld) if not FALLWOERTER_PFLICHT
+                else (regeln.personen_in(titel, umfeld) or regeln._hat(regeln.umschreibungen, titel)
+                      or (regeln.hat_stichwort(titel) and regeln.firmen_in(titel)))):
+            # eigener Artikel auf einer Linie mit Fall-Ereignis: Person reicht, oder Stichwort plus Firma
+            # ("Nvidia richtet Vorstandsgremium fuer Exportkontrollen ein" liegt auf einer Fall-Linie)
             grund = "Linie"
         if grund:
             artikel.append((r, grund))
@@ -378,6 +433,80 @@ def _ohne_doppel(ereignisse, gemerkt=()):
     return [e for e in ereignisse if e["l"] in behalten]
 
 
+_STOPP = set("""der die das den dem des ein eine einen einem einer eines und oder aber als auch auf aus bei bis durch fuer
+gegen hat haben ist sind war wird werden wurde nach nicht noch nur ueber unter vom von vor zum zur mit sich sein seine seiner
+seinen ihre ihren dass wie wenn weil laut sagt sagen sagte soll sollen will wollen kann koennte mehr wieder waehrend damit
+diese dieser dieses einem zufolge bericht berichten berichte beim""".split())
+
+
+def _merkmale(e):
+    """Wortstaemme aus Titel (doppelt) und Kurztext, Fuellwoerter raus, Zahlen bleiben."""
+    t, z = _norm(e["t"]), _norm(e.get("z") or "")
+    return [w[:6] for w in re.findall(r"[a-z0-9]+", f"{t} {t} {z}") if (len(w) > 2 or w.isdigit()) and w not in _STOPP]
+
+
+def _buendeln(ereignisse):
+    """Gleiche Meldung, mehrere Medien, gleicher Tag -> eine Zeile. Aehnlichkeit: Kosinus ueber Wortstaemme, seltene
+    Woerter im Fall zaehlen mehr (SEC, DOJ, Commerce mehr als Kongress). Gemessen am 10.12. (147 Ereignisse):
+    eindeutige Paare ab 0,37 ("Asiatische Aktien steigen ..." Reuters und Bloomberg 0,74), das erste falsche bei
+    0,31 bis 0,36 ("Huang erneut auf dem Capitol Hill" gegen "Tim Teter ... Capitol Hill"). Mit gleichem
+    HuggingNews-Ereignis (Linie und k) reicht 0,25, das hoechste falsche Paar dort lag bei 0,22.
+    Setzt "buendel" (Link der fuehrenden Meldung) auf den anderen Meldungen. Rueckgabe: Zahl der gebuendelten."""
+    for e in ereignisse:
+        e.pop("buendel", None)
+    if not BUENDELN or len(ereignisse) < 2:
+        return 0
+    docs = [_merkmale(e) for e in ereignisse]
+    df = Counter(w for d in docs for w in set(d))
+    n = len(docs)
+    vek = []
+    for d in docs:
+        v = {w: k * math.log(n / df[w]) for w, k in Counter(d).items()}
+        vek.append((v, math.sqrt(sum(x * x for x in v.values())) or 1.0))
+    eltern = list(range(n))
+
+    def wurzel(i):
+        while eltern[i] != i:
+            eltern[i] = eltern[eltern[i]]
+            i = eltern[i]
+        return i
+
+    je_tag = {}
+    for i, e in enumerate(ereignisse):
+        je_tag.setdefault(e["d"], []).append(i)
+    for idx in je_tag.values():
+        for a, b in itertools.combinations(idx, 2):
+            (va, la), (vb, lb) = vek[a], vek[b]
+            s = sum(x * vb.get(w, 0.0) for w, x in va.items()) / (la * lb)
+            ea, eb = ereignisse[a], ereignisse[b]
+            gleich_k = bool(ea["k"]) and (ea["linie"], ea["k"]) == (eb["linie"], eb["k"])
+            if s >= BUENDEL_AEHNLICH or (gleich_k and s >= BUENDEL_AEHNLICH_K):
+                eltern[wurzel(a)] = wurzel(b)
+    gruppen = {}
+    for i in range(n):
+        gruppen.setdefault(wurzel(i), []).append(i)
+    zahl = 0
+    for g in gruppen.values():
+        if len(g) < 2:
+            continue
+        kopf = min(g, key=lambda i: (-len(ereignisse[i]["straenge"]), ereignisse[i]["gesehen"], ereignisse[i]["l"]))
+        for i in g:
+            if i != kopf:
+                ereignisse[i]["buendel"] = ereignisse[kopf]["l"]
+                zahl += 1
+    return zahl
+
+
+def _auch(e, mitglieder):
+    """Weitere Medien zu einer Zeile, je Medium einmal, das eigene nicht."""
+    out, schon = [], {e["q"].lower()}
+    for m in mitglieder.get(e["l"], []):
+        if m["q"] and m["q"].lower() not in schon:
+            schon.add(m["q"].lower())
+            out.append({"q": m["q"], "l": m["l"]})
+    return out
+
+
 def _kapitel(basis, r, grund, regeln):
     (bild, bild_klein), quellen = _seite_lesen(basis, r["pfad"])
     a = r.get("artikel") or {}
@@ -393,17 +522,48 @@ def _kapitel(basis, r, grund, regeln):
             "_quellen": quellen}
 
 
+_VORSATZ = re.compile(r"\b(?:fast|rund|etwa|knapp|mehr als|weniger als|über|ueber|gut|ungefähr|ungefaehr|circa|ca\.|"
+                      r"nahezu|beinahe|annähernd|annaehernd|bis zu)\s+", re.I)
+_GROESSE = {"tausend", "millionen", "million", "milliarden", "milliarde", "mio", "mrd", "billionen"}
+
+
+def _zahl_kern(wert):
+    """Zahl und Einheit eines Kachel-Werts ohne Vorsatz: "fast 12 Stunden" und "rund 12 Stunden" -> 12 stunden,
+    "25 Millionen Dollar" -> 25 millionen dollar, "12. November" -> 12 november. Ohne Einheit zaehlt das Wort
+    davor ("Juni 2025"). Kein Ergebnis ohne Ziffer."""
+    w = _VORSATZ.sub("", _norm(wert))
+    m = re.search(r"(\d+(?:[.,]\d+)*)\.?\s*(%|prozent\b|[a-z]+)?(?:\s+([a-z]+))?", w)
+    if not m:
+        return None
+    zahl = m.group(1).replace(".", "").replace(",", ".") if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", m.group(1)) \
+        else m.group(1).replace(",", ".")
+    einheit = (m.group(2) or "").replace("%", "prozent")
+    if einheit in _GROESSE and m.group(3):
+        einheit += " " + m.group(3)
+    if not einheit:
+        vor = re.findall(r"[a-z]+", w[:m.start()])
+        einheit = "vor:" + (vor[-1] if vor else "")
+    return zahl, einheit
+
+
 def _zahlen(kapitel):
-    """Kacheln nur aus den geprueften "Auf einen Blick"-Punkten, neueste Kapitel zuerst, nur mit Ziffer."""
-    out, gesehen = [], set()
+    """Kacheln nur aus den geprueften "Auf einen Blick"-Punkten, neueste Kapitel zuerst, nur mit Ziffer.
+    KACHEL_DOPPEL: gleiche Zahl mit gleicher Einheit (Vorsatz wie fast, rund, etwa egal) nur einmal, die Kachel
+    aus dem neueren Kapitel bleibt."""
+    out, gesehen, kerne = [], set(), set()
     for k in sorted(kapitel, key=lambda k: (k["datum"], k["stand"]), reverse=True):
         n = 0
         for b in k["blick"]:
             t = b["text"]
             if not re.search(r"\d", t) or _norm(t) in gesehen:
                 continue
-            gesehen.add(_norm(t))
             label, wert = (t.split(": ", 1) + [""])[:2] if ": " in t else ("", t)
+            kern = _zahl_kern(wert) if KACHEL_DOPPEL else None
+            if kern and kern in kerne:
+                continue
+            gesehen.add(_norm(t))
+            if kern:
+                kerne.add(kern)
             herkunft = [dict(nr=q, **k["_quellen"][q]) for q in b["quellen"] if q in k["_quellen"]]
             out.append({"text": t, "label": label.strip(), "wert": wert.strip(), "kapitel": k["pfad"],
                         "kapitel_titel": k["titel"], "datum": k["datum"], "herkunft": herkunft})
@@ -424,7 +584,7 @@ def _beteiligte(basis, regeln, ereignisse):
     for pid, p, abgl in regeln.personen:
         if not p.get("freigabe"):
             continue                       # ohne Freigabe kein Chip (personen.json, _hinweis)
-        n = sum(1 for e in ereignisse if abgl.trifft(e["t"], _umfeld(e)))
+        n = len({e.get("buendel") or e["l"] for e in ereignisse if abgl.trifft(e["t"], _umfeld(e))})
         eintrag = {"id": pid, "name": p.get("name") or pid, "nennungen": n, "seite": "", "foto": None}
         oeffentlich = (p.get("schutz") or "oeffentlich") == "oeffentlich"
         if oeffentlich and (basis / "personen" / f"{pid}.html").exists():
@@ -435,7 +595,8 @@ def _beteiligte(basis, regeln, ereignisse):
             eintrag["foto"] = {k: f.get(k) or "" for k in ("pfad", "v", "urheber", "lizenz", "lizenz_url", "seite")}
             eintrag["foto"]["ausschnitt"] = p.get("foto_ausschnitt") or ""
         out.append(eintrag)
-    firmen = [{"name": f, "nennungen": sum(1 for e in ereignisse if nf in _norm(e["t"]))} for f, nf in regeln.firmen]
+    firmen = [{"name": f, "nennungen": len({e.get("buendel") or e["l"] for e in ereignisse if nf in _norm(e["t"])})}
+              for f, nf in regeln.firmen]
     return out, firmen
 
 
@@ -447,7 +608,7 @@ def _straenge(regeln, ereignisse, kapitel, heute):
         zuletzt = max(daten) if daten else ""
         ruhig = not zuletzt or _tage(zuletzt, heute) > STRANG_RUHIG_TAGE
         out.append({"name": name, "zuletzt": zuletzt, "status": "ruhig" if ruhig else "aktiv",
-                    "anzahl": sum(1 for e in ereignisse if name in e["straenge"])})
+                    "anzahl": len({e.get("buendel") or e["l"] for e in ereignisse if name in e["straenge"]})})
     return out
 
 
@@ -484,6 +645,12 @@ def fall_bauen(basis, fall, personen, news, register, jetzt, bericht=False):
     ereignisse.sort(key=lambda e: (e["d"], e["gesehen"], e["q"].lower(), e["t"]), reverse=True)
     ereignisse = _ohne_doppel(ereignisse, alt_ev)
     neu = [e for e in ereignisse if e["l"] not in alt_ev]
+    gebuendelt = _buendeln(ereignisse)
+    zeilen = [e for e in ereignisse if not e.get("buendel")]
+    mitglieder = {}
+    for e in ereignisse:
+        if e.get("buendel"):
+            mitglieder.setdefault(e["buendel"], []).append(e)
 
     kapitel = [_kapitel(basis, r, g, regeln) for r, g in z["artikel"]]
     kapitel.sort(key=lambda k: (k["datum"], k["stand"]))
@@ -496,8 +663,8 @@ def fall_bauen(basis, fall, personen, news, register, jetzt, bericht=False):
                    "q": f'{k["quellen"]} Quellen', "straenge": k["straenge"],
                    "z": k["anriss"]} for k in reversed(kapitel) if heute in (k["datum"], k["aktualisiert"])]
                  + [{"art": "ereignis", "t": e["t"], "l": e["l"], "d": e["d"], "q": e["q"],
-                     "straenge": e["straenge"], "z": e["z"]}
-                    for e in sorted((e for e in ereignisse if e["d"] == heute),
+                     "straenge": e["straenge"], "z": e["z"], "auch": _auch(e, mitglieder)}
+                    for e in sorted((e for e in zeilen if e["d"] == heute),
                                     key=lambda e: (len(e["straenge"]) > 0, e["gesehen"]), reverse=True)])
 
     # aktualisiert = letzter neuer Inhalt (neues Ereignis oder neue Kapitel-Fassung), nicht jeder Lauf
@@ -511,7 +678,8 @@ def fall_bauen(basis, fall, personen, news, register, jetzt, bericht=False):
         "_hinweis": "Erzeugt von fall_automat.py, nicht von Hand ändern. Regeln stehen in faelle.json.",
         "kurz": kurz, "name": fall["name"], "beschreibung": fall.get("beschreibung") or "", "seit": seit,
         "seite": pfad_seite, "angelegt": alt.get("angelegt") or stand, "aktualisiert": aktualisiert,
-        "heute": heute, "anzahl_ereignisse": len(ereignisse), "anzahl_kapitel": len(kapitel),
+        "heute": heute, "anzahl_ereignisse": len(zeilen), "anzahl_meldungen": len(ereignisse),
+        "anzahl_kapitel": len(kapitel),
         "anzahl_linien": len({e["linie"] for e in ereignisse}), "linien": sorted({e["linie"] for e in ereignisse}),
         "neu_heute": neu_heute, "straenge": straenge,
         "kapitel": [{k: v for k, v in kap.items() if k not in ("_quellen", "blick", "grund", "linie")}
@@ -521,7 +689,8 @@ def fall_bauen(basis, fall, personen, news, register, jetzt, bericht=False):
     ziel.mkdir(parents=True, exist_ok=True)
     j = ms._schreiben_wenn_neu(ziel / f"{kurz}.json", json.dumps(daten, ensure_ascii=False, indent=1) + "\n")
     h = ms._schreiben_wenn_neu(ziel / f"{kurz}.html", seite(daten, kapitel, jetzt))
-    print(f"{LOG} {kurz}: {len(ereignisse)} Ereignisse ({len(neu)} neu) aus {daten['anzahl_linien']} Linien, "
+    print(f"{LOG} {kurz}: {len(zeilen)} Ereignisse aus {len(ereignisse)} Meldungen ({len(neu)} neu, "
+          f"{gebuendelt} gebündelt) aus {daten['anzahl_linien']} Linien, "
           f"{len(kapitel)} Kapitel, neu heute {len(neu_heute)}, Kacheln {len(zahlen)}, "
           + ", ".join(f'{s["name"]} {s["status"]} {_de_kurz(s["zuletzt"])}' for s in straenge)
           + f" · geschrieben: json {'ja' if j else 'nein'}, html {'ja' if h else 'nein'}")
@@ -593,6 +762,8 @@ main.fall{max-width:78rem;background:none;padding:0 16px 24px;margin-top:76px}
 .ev::before{content:"";position:absolute;left:calc(-20px - 6px);top:.3rem;width:10px;height:10px;border-radius:50%;background:var(--hell);box-shadow:0 0 0 2px var(--papier)}
 .ev.heute::before{background:var(--akzent)}
 .ev .wo{display:block;font-size:.75rem;color:var(--grau)}
+.auch{display:block;font-size:.75rem;color:var(--grau);margin-top:.1rem}
+.auch a{color:var(--grau)!important;text-decoration:underline!important}
 .ev a{color:var(--tinte);text-decoration:none}
 .ev a:hover{color:var(--akzent);text-decoration:underline}
 .kap{display:flex;gap:12px;background:var(--kapitel);border:1px solid var(--kapitel-rand);border-radius:8px;padding:12px 14px;text-decoration:none;color:var(--tinte)}
@@ -667,6 +838,14 @@ def _ev_link(e):
     esc = html.escape
     t = esc(e["t"])
     return f'<a href="{esc(e["l"])}" rel="noopener" target="_blank">{t}</a>' if e["l"].startswith("https://") else t
+
+
+def _auch_html(auch):
+    if not auch:
+        return ""
+    return ('<span class="auch">auch bei: ' + ", ".join(
+        f'<a href="{html.escape(a["l"])}" rel="noopener" target="_blank">{html.escape(a["q"])}</a>'
+        if a["l"].startswith("https://") else html.escape(a["q"]) for a in auch) + "</span>")
 
 
 def _foto(b):
@@ -746,7 +925,7 @@ def seite(d, kapitel, jetzt):
                 link = f'<a href="{esc(n["pfad"])}">{esc(n["t"])}</a>'
             else:
                 link = _ev_link(n)
-            t.append(f'<li><span class="wo">{esc(wo)}</span>{link}'
+            t.append(f'<li><span class="wo">{esc(wo)}</span>{link}' + _auch_html(n.get("auch"))
                      + (f'<span class="z">{esc(n["z"])}</span>' if i < 2 and _fuegt_hinzu(n) else "")
                      + "</li>")
         t.append("</ul>")
@@ -755,7 +934,7 @@ def seite(d, kapitel, jetzt):
             t.append(f'<p class="klein">Dazu {rest} {"weiterer" if rest == 1 else "weitere"} '
                      f'in der <a href="#h-zeit">Zeitleiste</a>.</p>')
     else:
-        letztes = d["ereignisse"][0] if d["ereignisse"] else None
+        letztes = next((e for e in d["ereignisse"] if not e.get("buendel")), None)
         t.append("<p>Heute bisher nichts Neues.</p>")
         if letztes:
             t.append(f'<p class="klein">Zuletzt am {_de(letztes["d"])}: {_ev_link(letztes)}</p>')
@@ -786,9 +965,12 @@ def seite(d, kapitel, jetzt):
     t.append('<section class="kasten zeitleiste" aria-labelledby="h-zeit"><div class="zeit-kopf">'
              '<h2 class="gross" id="h-zeit">Zeitleiste des Falls</h2>'
              f'<p>{d["anzahl_linien"]} Zeitlinien in einer, eigene Recherchen hervorgehoben</p></div>')
-    tage = {}
+    tage, mitglieder = {}, {}
     for e in d["ereignisse"]:
-        tage.setdefault(e["d"], {"k": [], "e": []})["e"].append(e)
+        if e.get("buendel"):
+            mitglieder.setdefault(e["buendel"], []).append(e)
+        else:
+            tage.setdefault(e["d"], {"k": [], "e": []})["e"].append(e)
     for k in kapitel:
         tage.setdefault(k["datum"], {"k": [], "e": []})["k"].append(k)
     reihe = sorted(tage, reverse=True)
@@ -810,7 +992,7 @@ def seite(d, kapitel, jetzt):
         for e in sorted(x["e"], key=lambda e: (-len(e["straenge"]), e["q"].lower(), e["t"])):
             wo = " · ".join(x for x in [e["q"]] + e["straenge"][:2] if x)
             z.append(f'<li class="ev{" heute" if tag == heute else ""}"><span class="wo">{esc(wo)}</span>'
-                     f"{_ev_link(e)}</li>")
+                     f"{_ev_link(e)}{_auch_html(_auch(e, mitglieder))}</li>")
         z.append("</ol></div>")
         return "".join(z)
 
