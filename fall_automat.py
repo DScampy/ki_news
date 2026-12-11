@@ -77,7 +77,7 @@ KACHEL_DOPPEL = True             # Kacheln mit gleicher Zahl und Einheit nur ein
 FALLWOERTER_PFLICHT = True       # eine breite Firma (Nvidia) reicht nur mit einem Fallwort, nicht mit jedem Stichwort
 BUENDELN = True                  # gleiche Meldung verschiedener Medien am gleichen Tag: eine Zeile mit "auch bei"
 BUENDEL_AEHNLICH = 0.40          # Aehnlichkeit von Titel und Kurztext (seltene Woerter zaehlen mehr), ab der zwei eins sind
-BUENDEL_AEHNLICH_K = 0.25        # gilt, wenn HuggingNews beide demselben Ereignis zuordnet (gleiche Linie, gleiches k)
+BUENDEL_AEHNLICH_K = 0.28        # gilt, wenn HuggingNews beide demselben Ereignis zuordnet (gleiche Linie, gleiches k)
 
 BASE = Path(__file__).resolve().parent
 SITE = "https://ki-news.live"
@@ -447,10 +447,10 @@ def _merkmale(e):
 
 def _buendeln(ereignisse):
     """Gleiche Meldung, mehrere Medien, gleicher Tag -> eine Zeile. Aehnlichkeit: Kosinus ueber Wortstaemme, seltene
-    Woerter im Fall zaehlen mehr (SEC, DOJ, Commerce mehr als Kongress). Gemessen am 10.12. (147 Ereignisse):
-    eindeutige Paare ab 0,37 ("Asiatische Aktien steigen ..." Reuters und Bloomberg 0,74), das erste falsche bei
-    0,31 bis 0,36 ("Huang erneut auf dem Capitol Hill" gegen "Tim Teter ... Capitol Hill"). Mit gleichem
-    HuggingNews-Ereignis (Linie und k) reicht 0,25, das hoechste falsche Paar dort lag bei 0,22.
+    Woerter im Fall zaehlen mehr (SEC, DOJ, Commerce mehr als Kongress). Gemessen am 10.12. (147 Meldungen,
+    560 Paare am gleichen Tag): ohne gemeinsames HuggingNews-Ereignis hoechstes falsches Paar 0,33 ("Huangs
+    Affaere gefaehrdet China-Ambitionen" gegen "Spion bot Nvidia-Chef Deals an"), niedrigstes gebuendeltes 0,41.
+    Mit gleichem Ereignis (Linie und k) hoechstes falsches 0,24, niedrigstes gebuendeltes 0,29.
     Setzt "buendel" (Link der fuehrenden Meldung) auf den anderen Meldungen. Rueckgabe: Zahl der gebuendelten."""
     for e in ereignisse:
         e.pop("buendel", None)
