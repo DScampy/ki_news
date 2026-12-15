@@ -225,6 +225,29 @@ MAX_JE_EINTRAG_TAG = 3
 # (Nachspielung 17. bis 25.11.: Anthropic-Aktie unter Ausgabepreis an den Boersengang-Artikel).
 # False = Kill-Switch, Verhalten wie vorher.
 LINIE_ALLE_LINKS = True
+# Hersteller-Anker (15.12.26, Daniel: "Ja", Plan PLAN_141226_Hersteller-Anker). Am 14.12. um 14 UTC schrieb die
+# Linie 3ed5d53a einen zweiten Artikel zum Risikobericht von Anthropic (R5 49890406, Daniel: Nein). Den Fall gab
+# es seit dem 12.12. unter der Linie 39f61305. Beide zitieren dieselbe Seite von Anthropic
+# (news/risk-report-updates), sonst teilten sie keinen Link. Alle Regeln oben verlangen ANKER_MIN_LINKS Links.
+# Findet eine Linie ueber ID, zitierte Links und alle Links keinen Eintrag, zaehlt jetzt als letzte Stufe auch
+# eine einzelne Herstellerseite: Sie steht in den heutigen Meldungen der Linie (nicht in den Familien-Links), und
+# der Eintrag zitiert sie (veroeffentlicht: zitierte Quellen, Entwurf: alle Links). Uebersichtsseiten, Doku,
+# Preise und Changelogs zaehlen nicht. Was vorher gefunden wurde, bleibt gleich.
+# Gemessen 15.12.: 22 von 144 Registereintraegen zitieren eine Herstellerseite, nur 2 Seiten zitieren mehrere
+# (risk-report-updates: der Fall oben, gemini-4-carbon-is-now-available: Hydrogen- und Neon-Artikel, greift nur,
+# wenn die Carbon-Seite selbst wieder in den Meldungen steht). Nachspielung 10.11. bis 15.12. (329 Laeufe, 1484
+# Linien-Entscheidungen): Die Regel greift genau einmal, am 14.12. um 14 UTC (Artikel vom 12.12. fortschreiben,
+# neu Bloomberg AI, CNBC, SiliconAngle). Alle anderen Entscheidungen bleiben gleich.
+# False = Kill-Switch, Verhalten wie vorher.
+HERSTELLER_ANKER = True
+HERSTELLER_HOSTS = ("openai.com", "anthropic.com", "claude.com", "deepmind.google", "blog.google", "ai.meta.com",
+                    "x.ai", "mistral.ai", "qwenlm.github.io", "kimi.com", "deepseek.com", "minimax.io",
+                    "seed.bytedance.com", "z.ai", "nvidia.com", "microsoft.ai", "bfl.ai", "elevenlabs.io")
+# Letzter Pfadteil einer Uebersicht (anthropic.com/news, openai.com/index/, x.ai/news ...)
+_HERSTELLER_UEBERSICHT = {"news", "blog", "research", "index", "newsroom", "press", "stories", "engineering",
+                          "company", "updates", "overview", "de", "en", "de-de", "en-us", "en-gb"}
+# Pfadteile, die nie eine einzelne Ankuendigung sind (Doku, Preise, Richtlinien, Changelog)
+_HERSTELLER_NICHT = {"docs", "pricing", "policies", "legal", "careers", "release-notes", "changelog"}
 TEXT_JE_QUELLE = 3000            # Zeichen Quelltext je Quelle im Prompt
 JEV_SCHWELLE = 0.8
 JEV_MAX_AUFRUFE = 60             # Saetze je Artikel (Titel/Anriss + 4-6 Absaetze, real ~25-30)
@@ -592,6 +615,35 @@ def _gleicher_fall_alle_links(register, links, vergeben):
     return max(treffer)[1] if treffer else None
 
 
+def _herstellerseite(link):
+    """HERSTELLER_ANKER: Link auf eine einzelne Seite eines Herstellers (Ankuendigung, Bericht), keine Uebersicht."""
+    try:
+        teile = urllib.parse.urlsplit(link or "")
+    except ValueError:
+        return False
+    host = (teile.hostname or "").lower()
+    if not any(host == h or host.endswith("." + h) for h in HERSTELLER_HOSTS):
+        return False
+    pfad = [s.lower() for s in teile.path.split("/") if s]
+    return bool(pfad) and pfad[-1] not in _HERSTELLER_UEBERSICHT and not set(pfad) & _HERSTELLER_NICHT
+
+
+def _gleicher_fall_hersteller(register, links, vergeben):
+    """HERSTELLER_ANKER: Eintrag, der eine Herstellerseite aus den heutigen Meldungen einer Linie zitiert
+    (veroeffentlicht: zitierte Quellen, Entwurf: alle Links). Reihenfolge wie bei _gleicher_fall_alle_links."""
+    seiten = {l for l in links if _herstellerseite(l)}
+    if not seiten:
+        return None
+    treffer = []
+    for s, e in register.items():
+        if e.get("linie") and not KETTEN_UEBER_IDS:
+            continue
+        gemeinsam = len(zitierte_links(s, e) & seiten)
+        if gemeinsam:
+            treffer.append(((s in vergeben, e.get("status") == "veroeffentlicht", gemeinsam, e.get("datum") or ""), s))
+    return max(treffer)[1] if treffer else None
+
+
 def linien_zuordnung(news, linien, themen):
     """Welche Meldung gehoert zu welcher Linie: {link: lid} und je Linie alle Links ihrer Kettenfamilie.
     n["linie"] kennt nur Ereignis-Zuordnungen und deren Cluster-Geschwister. Am 10.11. fehlte so die
@@ -668,6 +720,13 @@ def linien_plan(news, linien, releases, register, heute, zug, familie, archiv=()
                 if slug in vergeben:
                     p["slug"], p["grund"] = slug, "gleicher Fall schon in diesem Lauf"
                     continue
+        if not slug and HERSTELLER_ANKER:
+            slug = _gleicher_fall_hersteller(register, links, vergeben)
+            if slug:
+                p["hersteller"] = True
+                if slug in vergeben:
+                    p["slug"], p["grund"] = slug, "gleicher Fall schon in diesem Lauf"
+                    continue
         e = register.get(slug) if slug else None
         if e and _tage(e.get("datum"), heute) > KETTE_MAX_TAGE:
             vergeben.add(slug)
@@ -726,7 +785,8 @@ def ketten_logzeilen(plan, kand, erw, register, zug):
                 f"{len(p['medien'])} Medien -> ")
         e = register.get(p["slug"]) if p["slug"] else {}
         wer = (f"{p['slug'][:50]} ({'Entwurf' if e.get('status') == 'entwurf' else 'Artikel'} vom "
-               f"{ms._datum_de(e.get('datum') or '')}{', ueber alle Links' if p.get('alle_links') else ''})"
+               f"{ms._datum_de(e.get('datum') or '')}{', ueber alle Links' if p.get('alle_links') else ''}"
+               f"{', ueber Herstellerseite' if p.get('hersteller') else ''})"
                ) if p["slug"] else ""
         if p["aktion"] == "fortschreiben":
             was = f"wuerde fortschreiben: {wer}, +{len(p['neu'])} Medien ({', '.join(p['neu'][:6])})"
