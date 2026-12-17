@@ -342,6 +342,13 @@ R5_VERMERK_BERICHTIGT = ("Die automatische Prüfung hatte bei diesem Text Einwä
 R5_DIREKT = True
 R5_OFFSET = "insta_telegram_offset.json"
 R5_BEFEHL = re.compile(r"^/r5(ja|nein|vielleicht)_([0-9a-f]{8})(?:@\w+)?$")   # wie R5_RE in check_insta_queue.py
+# R5 sofort (18.12.26, Daniel: "Ja, schließen"). Eine neue Fassung ging bisher erst im naechsten Lauf raus (dann ist die
+# Vorschau online). Bis dahin galt die alte Nachricht noch scheinbar, ein Ja darauf verfiel (17.12.: Klage um 06:06 UTC
+# fortgeschrieben, neue Anfrage 73c85b56 erst 09:05 UTC). Jetzt geht die neue Anfrage noch im selben Lauf raus, gleich
+# nach dem Fortschreiben, aber nur fuer Entwuerfe, zu denen schon eine Anfrage lief. Ganz neue Entwuerfe kommen wie
+# bisher im Lauf danach. Die Vorschau zeigt die neue Fassung erst nach dem Hochladen (gemessen 17.12.: etwa 3 Minuten
+# nach dem Fortschreiben), das steht in der Nachricht. Kill-Switch: R5_SOFORT = False.
+R5_SOFORT = True
 
 VERBOTEN = ["revolutionär", "bahnbrechend", "game-changer", "gamechanger", "disruptiv",
             "paradigmenwechsel", "nie dagewesen", "synergie", "nahtlos", "tiefgreifend",
@@ -2400,11 +2407,15 @@ def r5_korrigieren(register, jetzt_iso, base=BASE, senden=None):
     return geaendert
 
 
-def r5_nachricht(slug, e, kurz):
+def r5_nachricht(slug, e, kurz, sofort=False):
+    """sofort (R5_SOFORT): neue Fassung im selben Lauf, die Vorschau ist noch nicht hochgeladen."""
     gruende = [str(g) for g in e.get("gruende") or []]
     zeilen = ["📝 Recherche-Entwurf wartet auf deine Freigabe", "", e.get("titel") or slug]
     if e.get("anriss"):
         zeilen += ["", e["anriss"]]
+    if sofort:
+        zeilen += ["", "🔄 Eben neu geschrieben. Für die frühere Anfrage zu diesem Entwurf gilt Ja nicht mehr, "
+                       "bitte hier entscheiden."]
     berichtigt = bool(_r5_korr_id(e))
     if berichtigt:
         zeilen += ["", f"✏️ Von der Redaktion berichtigt: {(e.get('korrektur') or {}).get('grund') or ''}"]
@@ -2414,8 +2425,11 @@ def r5_nachricht(slug, e, kurz):
     if len(gruende) > 4:
         zeilen.append(f"• und {len(gruende) - 4} weitere")
     zeilen += ["", f"{e.get('quellen') or 0} Quellen, Stand {_r5_zeit(e.get('stand'))}",
-               f"Vorschau: {SITE}{e.get('pfad') or ''}", "",
-               f"Veröffentlichen: /r5ja_{kurz}",
+               f"Vorschau: {SITE}{e.get('pfad') or ''}"]
+    if sofort:
+        zeilen += ["Die Vorschau zeigt diese Fassung erst in einigen Minuten, wenn der Lauf sie hochgeladen hat (bitte "
+                   "neu laden). Dann stehen oben im Entwurfskasten dieselben Einwände wie hier."]
+    zeilen += ["", f"Veröffentlichen: /r5ja_{kurz}",
                f"Verwerfen: /r5nein_{kurz}",
                f"Liegen lassen: /r5vielleicht_{kurz}"]
     return "\n".join(zeilen)
@@ -2461,29 +2475,34 @@ def _r5_hermes_info(register, slug, e, kurz, jetzt_iso, hermes):
         print(f"[RECHERCHE] R5 Hermes: Info nicht gesendet (Code {kurz}), es gibt keine Wiederholung")
 
 
-def r5_senden(register, jetzt_iso, senden=None, hermes=None):
+def r5_senden(register, jetzt_iso, senden=None, hermes=None, nur=None, sofort=False):
     """Neue Entwurfsfassungen (ab R5_AB, aelteste zuerst, hoechstens R5_MAX_JE_LAUF) an Daniel. Vermerkt im
     Eintrag unter "r5", welche Fassung mit welchem Code ging. Danach je Fassung die Hermes-Info (R5_HERMES).
-    True, wenn sich das Register aenderte."""
+    nur: nur diese Slugs. sofort: Aufruf am Ende des Laufs (R5_SOFORT), die Nachricht sagt, dass die Vorschau
+    noch hochgeladen wird. True, wenn sich das Register aenderte."""
     senden = senden or _r5_telegram
     hermes = hermes or _r5_hermes
     offen = sorted((e.get("stand"), s) for s, e in register.items()
                    if isinstance(e, dict) and e.get("status") == "entwurf" and e.get("pfad") and e.get("stand")
-                   and e["stand"][:16] >= R5_AB and (e.get("r5") or {}).get("stand") != _r5_fassung(e))
+                   and e["stand"][:16] >= R5_AB and (e.get("r5") or {}).get("stand") != _r5_fassung(e)
+                   and (nur is None or s in nur))
     geaendert = False
     for _, slug in offen[:R5_MAX_JE_LAUF]:
         e = register[slug]
         stand = _r5_fassung(e)
         kurz = _r5_kurz(slug, stand)
-        if not senden(r5_nachricht(slug, e, kurz)):
+        if not senden(r5_nachricht(slug, e, kurz, sofort=sofort)):
             print(f"[RECHERCHE] R5: Nachricht zu {slug[:60]} nicht gesendet, der naechste Lauf versucht es wieder")
             break
         alt = e.get("r5") or {}
         frueher = (alt.get("frueher") or []) + ([alt["kurz"]] if alt.get("kurz") else [])
         e["r5"] = {"kurz": kurz, "stand": stand, "gesendet": jetzt_iso, "frueher": frueher[-10:],
                    "erledigt": alt.get("erledigt") or [], "verlauf": alt.get("verlauf") or []}
+        if sofort:
+            e["r5"]["sofort"] = True
         geaendert = True
-        print(f"[RECHERCHE] R5: Entwurf zur Freigabe gesendet: {slug[:60]} (Code {kurz})")
+        print(f"[RECHERCHE] R5: Entwurf zur Freigabe gesendet: {slug[:60]} (Code {kurz}"
+              + (", sofort nach dem Fortschreiben" if sofort else "") + ")")
         if R5_HERMES:
             _r5_hermes_info(register, slug, e, kurz, jetzt_iso, hermes)
     if len(offen) > R5_MAX_JE_LAUF:
@@ -2589,6 +2608,18 @@ def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None, direkt=None)
               + (", direkt aus Telegram" if d.get("direkt") else "") + f") -> {ergebnis}")
         senden(text)
     return geaendert
+
+
+def r5_sofort(register, slugs, jetzt=None, senden=None, hermes=None):
+    """R5_SOFORT: am Ende des Laufs die neuen Fassungen der Entwuerfe in slugs senden (nur solche, zu denen schon
+    eine Anfrage lief, das prueft der Aufrufer). Gespeichert wird mit dem Register am Ende von main. Wirft nie (I8),
+    scheitert das Senden, schickt r5_lauf die Fassung im naechsten Lauf wie bisher."""
+    jetzt = jetzt or datetime.now(timezone.utc).replace(microsecond=0)
+    try:
+        return r5_senden(register, jetzt.isoformat(), senden, hermes, nur=set(slugs), sofort=True)
+    except Exception as e:
+        print(f"[RECHERCHE] R5 sofort: {type(e).__name__} {e}")
+        return False
 
 
 def r5_lauf(register, jetzt=None, base=BASE, register_pfad=REGISTER, holen=None):
@@ -2850,6 +2881,7 @@ def main():
           f"{MIN_QUELLEN_MIT_HERSTELLER}), {len(erw)} Erweiterungen "
           f"({', '.join(k['update'][:40] + ' +' + '/'.join(k['neu']) for k in erw)}), frei heute: {frei}")
     versucht = 0
+    sofort = set()                       # R5_SOFORT: fortgeschriebene Entwuerfe, zu denen schon eine Anfrage lief
     xs = {"ende": None, "cache": {}}   # X-Schatten (Plan R1), ein Zeitbudget je Lauf
     for k in kand + erw:                 # neue Storys zuerst
         if versucht >= (1 if args.story else min(MAX_PRO_LAUF, frei)):
@@ -2922,10 +2954,13 @@ def main():
         stand = jetzt.isoformat()
         if alt:
             weiter = erweitere if alt.get("status") == "veroeffentlicht" else entwurf_fortschreiben
+            hatte_anfrage = bool((alt.get("r5") or {}).get("kurz"))
             weiter(alt, k, artikel, quellen, fehler, bestanden, modell, pinfo, jev_werte, stand, heute,
                    args.dry_run)
             if not args.dry_run:
                 _versuch(alt, heute, vorher)
+                if weiter is entwurf_fortschreiben and hatte_anfrage and alt.get("status") == "entwurf":
+                    sofort.add(k["update"])
             continue
         slug = ms._slug(artikel["titel"])
         while slug in register:
@@ -2953,6 +2988,8 @@ def main():
         _versuch(eintrag, heute, 0)
         register[slug] = eintrag
 
+    if not args.dry_run and sofort and R5_FREIGABE and R5_SOFORT:
+        r5_sofort(register, sofort)
     if not args.dry_run and versucht:
         ORDNER.mkdir(exist_ok=True)
         ms._schreiben_wenn_neu(REGISTER, json.dumps(register, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
