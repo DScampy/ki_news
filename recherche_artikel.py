@@ -329,6 +329,19 @@ R5_KORREKTUR = True
 R5_KORREKTUREN = "r5_korrekturen.json"
 R5_VERMERK_BERICHTIGT = ("Die automatische Prüfung hatte bei diesem Text Einwände. Die Redaktion hat ihn danach "
                          "gelesen, berichtigt und zur Veröffentlichung freigegeben.")
+# R5 direkt (17.12.26, Daniel: "Ja setz es um"). Bisher las nur die Insta-Queue Telegram, nach jedem KI-News-Lauf,
+# umgesetzt wurde die Wahl erst im Lauf danach. Schrieb der Lauf dazwischen den Entwurf fort, verfiel das Ja
+# (16./17.12., Code 215968bb: Ja 21:54 UTC, Entwurf 00:05 UTC fortgeschrieben, um 01:07 UTC veraltet). Jetzt liest
+# r5_lauf die wartenden Nachrichten vorher selbst, nur lesend: getUpdates ab dem Offset aus R5_OFFSET (Schreiber
+# bleibt check_insta_queue.py, I5), so wird keine Nachricht bestaetigt, die die Insta-Queue noch nicht verarbeitet
+# hat. timeout 0 wie dort, kein allowed_updates (das bliebe beim Bot gespeichert). Es zaehlen nur R5-Befehle aus
+# R5_CHAT_ID. Jede Wahl traegt ihre update_id, r5.erledigt verhindert eine zweite Umsetzung, wenn die Insta-Queue
+# sie spaeter in R5_FREIGABEN eintraegt. Ein Fehler blockiert nie, dann bleibt der Weg ueber die Datei.
+# Restluecke: ein Ja, das waehrend des Recherche-Schritts getippt wird (hoechstens 6 Minuten je Lauf).
+# Kill-Switch: R5_DIREKT = False.
+R5_DIREKT = True
+R5_OFFSET = "insta_telegram_offset.json"
+R5_BEFEHL = re.compile(r"^/r5(ja|nein|vielleicht)_([0-9a-f]{8})(?:@\w+)?$")   # wie R5_RE in check_insta_queue.py
 
 VERBOTEN = ["revolutionär", "bahnbrechend", "game-changer", "gamechanger", "disruptiv",
             "paradigmenwechsel", "nie dagewesen", "synergie", "nahtlos", "tiefgreifend",
@@ -2177,6 +2190,62 @@ def _r5_hermes(text):
     return _tg_senden("HERMES_TOKEN", R5_HERMES_CHAT_ID, text, "R5 Hermes")
 
 
+def _r5_updates(offset):
+    """getUpdates ab offset + 1, wie check_insta_queue.py. None ohne Token. Wirft bei Fehlern, der Token steht in
+    keiner Meldung (der Aufrufer schreibt nur Fehlerart und HTTP-Code ins Log)."""
+    token = os.environ.get("TELEGRAM_TOKEN", "").strip()
+    if not token:
+        return None
+    frage = urllib.parse.urlencode({"offset": offset + 1, "timeout": 0})
+    with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/getUpdates?{frage}", timeout=20) as r:
+        doc = json.loads(r.read())
+    if doc.get("ok") is not True:
+        raise ValueError("Telegram meldet nicht ok")
+    return doc.get("result") or []
+
+
+def r5_direkt_lesen(base=BASE, holen=None):
+    """R5_DIREKT: Daniels R5-Befehle, die in Telegram warten, im Format von R5_FREIGABEN (kurz, wahl, update_id,
+    zeit). Nur lesen, der Offset bleibt, wie die Insta-Queue ihn hinterliess. holen(offset) ersetzt in Tests den
+    Abruf. Wirft nie, im Zweifel eine leere Liste."""
+    if not R5_DIREKT:
+        return []
+    doc = _lade(base / R5_OFFSET, {})
+    try:
+        offset = int(doc.get("last_update_id") or 0) if isinstance(doc, dict) else 0
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        updates = (holen or _r5_updates)(offset)
+    except Exception as e:
+        print(f"[RECHERCHE] R5 direkt: {type(e).__name__} {getattr(e, 'code', '')}".rstrip()
+              + ", es bleibt der Weg ueber die Insta-Queue")
+        return []
+    if updates is None:
+        print("[RECHERCHE] R5 direkt: ohne TELEGRAM_TOKEN, es bleibt der Weg ueber die Insta-Queue")
+        return []
+    out = []
+    for u in updates if isinstance(updates, list) else []:
+        msg = u.get("message") if isinstance(u, dict) else None
+        text = msg.get("text") if isinstance(msg, dict) else None
+        m = R5_BEFEHL.match(text.strip()) if isinstance(text, str) else None
+        if not m or type(u.get("update_id")) is not int:
+            continue
+        chat = msg.get("chat")
+        if str(chat.get("id", "") if isinstance(chat, dict) else "") != R5_CHAT_ID:
+            print("[RECHERCHE] R5 direkt: Befehl aus fremdem Chat ignoriert")
+            continue
+        try:
+            zeit = datetime.fromtimestamp(int(msg.get("date")), timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+        except (TypeError, ValueError, OverflowError, OSError):
+            zeit = ""
+        out.append({"kurz": m.group(2), "wahl": m.group(1), "update_id": u["update_id"], "zeit": zeit,
+                    "direkt": True})
+    print(f"[RECHERCHE] R5 direkt: {len(updates) if isinstance(updates, list) else 0} wartende Telegram-Nachrichten, "
+          f"{len(out)} R5-Befehle")
+    return out
+
+
 def _r5_zeit(stand):
     try:
         t = datetime.fromisoformat((stand or "").replace("Z", "+00:00"))
@@ -2447,14 +2516,16 @@ def r5_veroeffentlichen(slug, e, jetzt_iso, heute, base=BASE):
     ms._schreiben_wenn_neu(ziel, neu)
 
 
-def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None):
-    """Liest R5_FREIGABEN (Schreiber: check_insta_queue.py) und setzt jede Wahl genau einmal um (update_id in
-    r5.erledigt). Codes frueherer Fassungen zaehlen auch, dann gilt ja nicht (veraltet), nein schon.
+def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None, direkt=None):
+    """Liest R5_FREIGABEN (Schreiber: check_insta_queue.py), dazu die direkt aus Telegram gelesenen Befehle
+    (direkt, siehe R5_DIREKT), und setzt jede Wahl genau einmal um (update_id in r5.erledigt). Codes frueherer
+    Fassungen zaehlen auch, dann gilt ja nicht (veraltet), nein schon.
     Jede Umsetzung meldet sich bei Daniel. True, wenn sich das Register aenderte."""
     senden = senden or _r5_telegram
     doc = _lade(base / R5_FREIGABEN, {})
     liste = doc.get("entscheidungen") if isinstance(doc, dict) else None
-    if not isinstance(liste, list):
+    liste = (liste if isinstance(liste, list) else []) + list(direkt or [])
+    if not liste:
         return False
     nach_kurz = {}
     for s, e in register.items():
@@ -2510,17 +2581,21 @@ def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None):
                 ergebnis = "veroeffentlicht"
                 text = f"✅ Veröffentlicht: »{titel}«\n{SITE}/recherche/{slug}.html\n(online, sobald dieser Lauf fertig ist)"
         r5["erledigt"] = ((r5.get("erledigt") or []) + [uid])[-20:]
-        r5["verlauf"] = ((r5.get("verlauf") or []) + [{"wahl": wahl, "kurz": kurz, "zeit": d.get("zeit") or "",
-                                                       "umgesetzt": jetzt_iso, "ergebnis": ergebnis}])[-10:]
+        r5["verlauf"] = ((r5.get("verlauf") or []) + [dict({"wahl": wahl, "kurz": kurz, "zeit": d.get("zeit") or "",
+                                                            "umgesetzt": jetzt_iso, "ergebnis": ergebnis},
+                                                           **({"direkt": True} if d.get("direkt") else {}))])[-10:]
         geaendert = True
-        print(f"[RECHERCHE] R5: {wahl} fuer {slug[:60]} (Code {kurz}) -> {ergebnis}")
+        print(f"[RECHERCHE] R5: {wahl} fuer {slug[:60]} (Code {kurz}"
+              + (", direkt aus Telegram" if d.get("direkt") else "") + f") -> {ergebnis}")
         senden(text)
     return geaendert
 
 
-def r5_lauf(register, jetzt=None, base=BASE, register_pfad=REGISTER):
-    """Zu Beginn jedes Laufs: erst Berichtigungen, dann Daniels Wahl umsetzen, dann neue Fassungen senden. Schreibt das
-    Register, wenn sich etwas aenderte. Ein Fehler blockiert nie (I8)."""
+def r5_lauf(register, jetzt=None, base=BASE, register_pfad=REGISTER, holen=None):
+    """Zu Beginn jedes Laufs: erst Berichtigungen, dann Daniels Wahl umsetzen (aus R5_FREIGABEN und direkt aus
+    Telegram, R5_DIREKT), dann neue Fassungen senden. Alles vor dem Fortschreiben, so gilt ein Ja, das vor dem Lauf
+    getippt wurde, noch fuer die Fassung, die Daniel gesehen hat. Schreibt das Register, wenn sich etwas aenderte.
+    Ein Fehler blockiert nie (I8). holen: Ersatz fuer den Telegram-Abruf in Tests."""
     if not R5_FREIGABE or not register:
         return False
     jetzt = jetzt or datetime.now(timezone.utc).replace(microsecond=0)
@@ -2530,8 +2605,13 @@ def r5_lauf(register, jetzt=None, base=BASE, register_pfad=REGISTER):
         geaendert = r5_korrigieren(register, jetzt_iso, base)       # zuerst: ein altes Ja gilt dann nicht mehr
     except Exception as e:
         print(f"[RECHERCHE] R5 Berichtigung: {type(e).__name__} {e}")
+    direkt = []
     try:
-        geaendert = r5_anwenden(register, jetzt_iso, heute, base) or geaendert
+        direkt = r5_direkt_lesen(base, holen)
+    except Exception as e:
+        print(f"[RECHERCHE] R5 direkt: {type(e).__name__}")
+    try:
+        geaendert = r5_anwenden(register, jetzt_iso, heute, base, direkt=direkt) or geaendert
     except Exception as e:
         print(f"[RECHERCHE] R5 Freigaben: {type(e).__name__} {e}")
     try:
