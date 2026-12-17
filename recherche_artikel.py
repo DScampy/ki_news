@@ -349,6 +349,17 @@ R5_BEFEHL = re.compile(r"^/r5(ja|nein|vielleicht)_([0-9a-f]{8})(?:@\w+)?$")   # 
 # bisher im Lauf danach. Die Vorschau zeigt die neue Fassung erst nach dem Hochladen (gemessen 17.12.: etwa 3 Minuten
 # nach dem Fortschreiben), das steht in der Nachricht. Kill-Switch: R5_SOFORT = False.
 R5_SOFORT = True
+# R5 Ablauf (18.12.26, Daniel: "wenn nach 3 tagen das nicht veröffentlicht wurde kann man die ja dann verwerfen oder?"
+# und "Ja, bauen"). Entwuerfe hatten keinen Verfall, ihre Anfrage blieb offen (18.12.: 9 von 12 offenen Anfragen 12 bis
+# 18 Tage alt, ein Ja haette sie mit heutigem Datum veroeffentlicht). Jetzt gilt ein Entwurf R5_ABLAUF_STUNDEN nach
+# seiner ersten Anfrage ohne Entscheidung als verworfen: Status R5_VERWORFEN wie bei Nein, im Verlauf "ablauf", dazu
+# r5.abgelaufen. Die Frist beginnt neu bei einem Ja, das nicht umgesetzt werden konnte (veraltet, Fehler), und bei
+# einer Berichtigung. Liegen lassen (/r5vielleicht) haelt den Entwurf ohne Frist. Das langsamste Ja bisher kam nach
+# 63 Stunden (Claude Duet). Daniel bekommt je Lauf eine Sammelnachricht, erst danach wird verworfen (scheitert sie,
+# versucht es der naechste Lauf). Ein spaeteres Ja auf so eine Anfrage gilt nicht mehr. Kill-Switch: R5_ABLAUF = False.
+R5_ABLAUF = True
+R5_ABLAUF_STUNDEN = 72
+R5_ABLAUF_LISTE = 15             # so viele Titel stehen hoechstens in der Sammelnachricht
 
 VERBOTEN = ["revolutionär", "bahnbrechend", "game-changer", "gamechanger", "disruptiv",
             "paradigmenwechsel", "nie dagewesen", "synergie", "nahtlos", "tiefgreifend",
@@ -759,7 +770,8 @@ def linien_plan(news, linien, releases, register, heute, zug, familie, archiv=()
             vergeben.add(slug)
             p["slug"] = slug
             if e.get("status") == R5_VERWORFEN:
-                p["grund"] = "von Daniel verworfen (R5)"
+                p["grund"] = ("ohne Entscheidung verfallen (R5)" if (e.get("r5") or {}).get("abgelaufen")
+                              else "von Daniel verworfen (R5)")
                 continue
             fv = e.get("fehlversuch") or {}
             if not JE_LAUF and heute in (e.get("datum"), e.get("aktualisiert"), fv.get("datum")):
@@ -2432,6 +2444,9 @@ def r5_nachricht(slug, e, kurz, sofort=False):
     zeilen += ["", f"Veröffentlichen: /r5ja_{kurz}",
                f"Verwerfen: /r5nein_{kurz}",
                f"Liegen lassen: /r5vielleicht_{kurz}"]
+    if R5_ABLAUF:
+        zeilen += ["", f"Ohne Entscheidung wird der Entwurf {R5_ABLAUF_STUNDEN // 24} Tage nach der ersten Anfrage "
+                       "verworfen. Liegen lassen hält ihn ohne Frist."]
     return "\n".join(zeilen)
 
 
@@ -2497,7 +2512,8 @@ def r5_senden(register, jetzt_iso, senden=None, hermes=None, nur=None, sofort=Fa
         alt = e.get("r5") or {}
         frueher = (alt.get("frueher") or []) + ([alt["kurz"]] if alt.get("kurz") else [])
         e["r5"] = {"kurz": kurz, "stand": stand, "gesendet": jetzt_iso, "frueher": frueher[-10:],
-                   "erledigt": alt.get("erledigt") or [], "verlauf": alt.get("verlauf") or []}
+                   "erledigt": alt.get("erledigt") or [], "verlauf": alt.get("verlauf") or [],
+                   "erst": alt.get("erst") or alt.get("gesendet") or jetzt_iso}    # erste Anfrage, fuer R5_ABLAUF
         if sofort:
             e["r5"]["sofort"] = True
         geaendert = True
@@ -2568,6 +2584,9 @@ def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None, direkt=None)
         if e.get("status") == "veroeffentlicht":
             ergebnis = "schon veroeffentlicht"
             text = f"ℹ️ »{titel}« ist schon veröffentlicht, es ändert sich nichts. {SITE}{e.get('pfad') or ''}"
+        elif e.get("status") == R5_VERWORFEN and r5.get("abgelaufen"):
+            ergebnis = "schon verfallen"
+            text = f"ℹ️ »{titel}« ist ohne Entscheidung verfallen ({_r5_zeit(r5['abgelaufen'])}), es ändert sich nichts."
         elif e.get("status") == R5_VERWORFEN:
             ergebnis = "schon verworfen"
             text = f"ℹ️ »{titel}« ist schon verworfen, es ändert sich nichts."
@@ -2577,7 +2596,8 @@ def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None, direkt=None)
             text = f"🗑️ Verworfen: »{titel}«. Der Fall wird nicht weiter geschrieben."
         elif wahl == "vielleicht":
             ergebnis = "bleibt liegen"
-            text = f"⏸️ Bleibt liegen: »{titel}«. Kommt eine neue Fassung, schicke ich sie dir."
+            text = (f"⏸️ Bleibt liegen{' ohne Frist' if R5_ABLAUF else ''}: »{titel}«. "
+                    "Kommt eine neue Fassung, schicke ich sie dir.")
         elif not aktuell:
             ergebnis = "veraltet"
             text = (f"⚠️ »{titel}« wurde inzwischen "
@@ -2610,6 +2630,71 @@ def r5_anwenden(register, jetzt_iso, heute, base=BASE, senden=None, direkt=None)
     return geaendert
 
 
+def _r5_dt(wert):
+    try:
+        t = datetime.fromisoformat(str(wert or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _r5_frist_beginn(e):
+    """Beginn der Frist fuer R5_ABLAUF: die erste Anfrage, spaeter ein Ja, das nicht umgesetzt werden konnte
+    (veraltet, Fehler), oder eine Berichtigung. None, wenn keine Zeit lesbar ist."""
+    r5 = e.get("r5") or {}
+    zeiten = [r5.get("erst") or r5.get("gesendet"), (e.get("korrektur") or {}).get("angewendet")]
+    zeiten += [v.get("umgesetzt") for v in r5.get("verlauf") or [] if isinstance(v, dict) and v.get("wahl") == "ja"]
+    zeiten = [t for t in map(_r5_dt, zeiten) if t]
+    return max(zeiten) if zeiten else None
+
+
+def r5_ablauf(register, jetzt, senden=None):
+    """R5_ABLAUF: Entwuerfe, deren Anfrage seit R5_ABLAUF_STUNDEN ohne Entscheidung offen ist, werden verworfen.
+    Zuerst geht eine Sammelnachricht an Daniel, nur wenn sie ankam, aendert sich das Register (sonst versucht es
+    der naechste Lauf). True, wenn sich das Register aenderte."""
+    if not R5_ABLAUF:
+        return False
+    senden = senden or _r5_telegram
+    faellig = []
+    for s, e in register.items():
+        r5 = (e.get("r5") or {}) if isinstance(e, dict) else {}
+        if not r5.get("kurz") or e.get("status") != "entwurf":
+            continue
+        if any(isinstance(v, dict) and v.get("wahl") == "vielleicht" for v in r5.get("verlauf") or []):
+            continue                                       # Liegen lassen: ohne Frist
+        beginn = _r5_frist_beginn(e)
+        if beginn and (jetzt - beginn).total_seconds() >= R5_ABLAUF_STUNDEN * 3600:
+            faellig.append((beginn, s))
+    if not faellig:
+        return False
+    faellig.sort()
+    tage = R5_ABLAUF_STUNDEN // 24
+    zeilen = [f"⏳ Nach {tage} Tagen ohne Entscheidung verworfen ("
+              + (f"{len(faellig)} Recherche-Entwürfe" if len(faellig) > 1 else "1 Recherche-Entwurf") + "):", ""]
+    for beginn, s in faellig[:R5_ABLAUF_LISTE]:
+        zeilen.append(f"• {(register[s].get('titel') or s)[:120]} (Anfrage vom "
+                      f"{beginn.astimezone(BERLIN).strftime('%d.%m.')})")
+    if len(faellig) > R5_ABLAUF_LISTE:
+        zeilen.append(f"• und {len(faellig) - R5_ABLAUF_LISTE} weitere")
+    zeilen += ["", "Ein Ja auf diese Anfragen gilt nicht mehr. Bringen neue Meldungen einen Fall zurück, entsteht "
+                   f"frühestens {KETTE_MAX_TAGE} Tage nach dem Entwurf ein neuer Teil. Liegen lassen hält einen "
+                   "Entwurf ohne Frist."]
+    if not senden("\n".join(zeilen)):
+        print(f"[RECHERCHE] R5 Ablauf: {len(faellig)} Entwuerfe faellig, Nachricht nicht gesendet, "
+              "der naechste Lauf versucht es wieder")
+        return False
+    jetzt_iso = jetzt.isoformat()
+    for beginn, s in faellig:
+        e = register[s]
+        r5 = e["r5"]
+        e["status"] = R5_VERWORFEN
+        r5["abgelaufen"] = jetzt_iso
+        r5["verlauf"] = ((r5.get("verlauf") or []) + [{"wahl": "ablauf", "kurz": r5["kurz"], "zeit": "",
+                                                        "umgesetzt": jetzt_iso, "ergebnis": "abgelaufen"}])[-10:]
+        print(f"[RECHERCHE] R5 Ablauf: {s[:60]} (Code {r5['kurz']}, Frist seit {beginn.isoformat()}) -> verworfen")
+    return True
+
+
 def r5_sofort(register, slugs, jetzt=None, senden=None, hermes=None):
     """R5_SOFORT: am Ende des Laufs die neuen Fassungen der Entwuerfe in slugs senden (nur solche, zu denen schon
     eine Anfrage lief, das prueft der Aufrufer). Gespeichert wird mit dem Register am Ende von main. Wirft nie (I8),
@@ -2624,8 +2709,9 @@ def r5_sofort(register, slugs, jetzt=None, senden=None, hermes=None):
 
 def r5_lauf(register, jetzt=None, base=BASE, register_pfad=REGISTER, holen=None):
     """Zu Beginn jedes Laufs: erst Berichtigungen, dann Daniels Wahl umsetzen (aus R5_FREIGABEN und direkt aus
-    Telegram, R5_DIREKT), dann neue Fassungen senden. Alles vor dem Fortschreiben, so gilt ein Ja, das vor dem Lauf
-    getippt wurde, noch fuer die Fassung, die Daniel gesehen hat. Schreibt das Register, wenn sich etwas aenderte.
+    Telegram, R5_DIREKT), dann Anfragen ohne Entscheidung verfallen lassen (R5_ABLAUF), dann neue Fassungen senden.
+    Alles vor dem Fortschreiben, so gilt ein Ja, das vor dem Lauf getippt wurde, noch fuer die Fassung, die Daniel
+    gesehen hat. Schreibt das Register, wenn sich etwas aenderte.
     Ein Fehler blockiert nie (I8). holen: Ersatz fuer den Telegram-Abruf in Tests."""
     if not R5_FREIGABE or not register:
         return False
@@ -2645,6 +2731,10 @@ def r5_lauf(register, jetzt=None, base=BASE, register_pfad=REGISTER, holen=None)
         geaendert = r5_anwenden(register, jetzt_iso, heute, base, direkt=direkt) or geaendert
     except Exception as e:
         print(f"[RECHERCHE] R5 Freigaben: {type(e).__name__} {e}")
+    try:
+        geaendert = r5_ablauf(register, jetzt) or geaendert         # nach der Wahl, vor neuen Anfragen
+    except Exception as e:
+        print(f"[RECHERCHE] R5 Ablauf: {type(e).__name__} {e}")
     try:
         geaendert = r5_senden(register, jetzt_iso) or geaendert
     except Exception as e:
