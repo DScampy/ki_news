@@ -55,6 +55,9 @@ CB_PREFIX = "ip:"
 # Nachricht. Dieses Skript traegt die Wahl in R5_DATEI ein (einziger Schreiber, I5), umgesetzt wird sie
 # im naechsten KI-News-Lauf von recherche_artikel.py. Nur Nachrichten aus TELEGRAM_CHAT_ID zaehlen, denn
 # die Codes stehen im oeffentlichen Register. Kill-Switch: R5_AN = False (Befehle werden ignoriert).
+# Seit 17.12.26 (R5_DIREKT in recherche_artikel.py) liest der KI-News-Lauf wartende Befehle auch selbst, nur
+# lesend, und setzt sie sofort um. Steht die update_id dann schon im Register unter r5.erledigt, traegt dieses
+# Skript die Wahl trotzdem ein, schickt aber kein zweites "Notiert" (r5_umgesetzt).
 R5_AN = True
 R5_DATEI = "r5_freigaben.json"
 R5_REGISTER = os.path.join("recherche", "index.json")
@@ -131,6 +134,21 @@ def r5_titel(kurz: str) -> str | None:
     except Exception as e:
         print(f"WARN R5-Register: {e.__class__.__name__}")
     return None
+
+
+def r5_umgesetzt(kurz: str, update_id) -> bool:
+    """True, wenn ein KI-News-Lauf diese Wahl schon direkt aus Telegram umgesetzt hat (update_id im Register
+    unter r5.erledigt des Eintrags mit diesem Code). Nur lesen, im Zweifel False."""
+    try:
+        with open(R5_REGISTER, encoding="utf-8") as f:
+            reg = json.load(f)
+        for e in reg.values():
+            r5 = (e.get("r5") or {}) if isinstance(e, dict) else {}
+            if r5.get("kurz") == kurz or kurz in (r5.get("frueher") or []):
+                return update_id in (r5.get("erledigt") or [])
+    except Exception as e:
+        print(f"WARN R5-Register: {e.__class__.__name__}")
+    return False
 
 
 def r5_speichern(neu: list) -> None:
@@ -260,7 +278,9 @@ def main() -> None:
             zeit = datetime.fromtimestamp(msg.get("date") or time.time(), timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
             r5_neu.append({"kurz": kurz, "wahl": wahl, "update_id": upd.get("update_id"), "zeit": zeit})
             print(f"R5: {wahl} fuer Code {kurz} ({'bekannt' if titel else 'nicht im Register'})")
-            if titel:
+            if titel and r5_umgesetzt(kurz, upd.get("update_id")):
+                print(f"R5: Code {kurz} hat ein KI-News-Lauf schon direkt umgesetzt und gemeldet, keine zweite Antwort.")
+            elif titel:
                 send_message(f"{R5_ANTWORT[wahl]}: »{titel[:150]}«. Der nächste KI-News-Lauf setzt das um "
                              "und meldet sich hier.")
             else:
