@@ -31,6 +31,7 @@ Aufruf:
 
 Kill-Switch: Im Actions-Tab den Workflow "Qualitaetswaechter" deaktivieren. Nur die
 Telegram-Meldung abschalten: TELEGRAM_MELDEN = False.
+Haengt eine Seite, laedt der Waechter sie einmal neu, abschalten: NEU_LADEN_SEKUNDEN = 0.
 """
 import argparse
 import datetime as dt
@@ -58,6 +59,15 @@ ZUSTAND_TAGE = 7            # ein Fund, der so lange nicht mehr auftaucht, gilt 
 GROSSLAGE_PRUEFEN = True
 GROSSLAGE_MEDIEN = 8        # wie GROSSLAGE_MEDIEN in recherche_artikel.py
 ANKER_MIN_LINKS = 2         # wie ANKER_MIN_LINKS in recherche_artikel.py
+# Neu laden (18.12.26, Daniel: "Ja, bauen"). Am 18.12. brach der Waechter um 09:26 UTC rot ab, weil
+# der Modellatlas 90 s lang keine Karte zeigte (erster Fehlschlag seit mindestens 40 Laeufen). Zur
+# selben Zeit baute GitHub Pages die Seite neu, drei Commits kamen kurz nacheinander. Der Waechter
+# wartet nur auf news.json, nicht auf das Ende des Neubaus. Der Neustart 5 Minuten spaeter war gruen,
+# live kam der Atlas in 1,4 s. Neu: Haengt eine Seite, wird sie nach NEU_LADEN_SEKUNDEN einmal neu
+# geladen. JS-Fehler des abgebrochenen Versuchs zaehlen nicht. Haengt sie wieder, bleibt der Lauf rot
+# wie bisher. Kill-Switch: NEU_LADEN_SEKUNDEN = 0.
+NEU_LADEN_SEKUNDEN = 60
+SEITE_TIMEOUT_MS = 90000
 
 ROOT = Path(__file__).resolve().parent.parent
 STOPP = set("the a an of to in for and on with is its at by as from after over new says will has are be "
@@ -147,22 +157,44 @@ def seite_lesen(lokal):
         else:
             basis = BASIS_URL
         fehler = []
-        page = ctx.new_page()
-        page.on("pageerror", lambda e: fehler.append("Startseite: " + str(e)[:160]))
-        page.goto(basis + "/?w=%d" % time.time(), wait_until="domcontentloaded", timeout=90000)
-        page.wait_for_selector(".pxz-t", timeout=90000)
+        page, eigene = lade_seite(ctx, basis + "/", ".pxz-t", "Startseite")
         page.wait_for_timeout(3000)
         start = page.evaluate(JS_START)
+        fehler += eigene
         page.close()
 
-        page = ctx.new_page()
-        page.on("pageerror", lambda e: fehler.append("Modellatlas: " + str(e)[:160]))
-        page.goto(basis + "/modelle.html?w=%d" % time.time(), wait_until="domcontentloaded", timeout=90000)
-        page.wait_for_selector(".px-gen", state="attached", timeout=90000)
+        page, eigene = lade_seite(ctx, basis + "/modelle.html", ".px-gen", "Modellatlas", "attached")
         page.wait_for_timeout(1500)
         atlas = page.evaluate(JS_ATLAS)
+        fehler += eigene
         browser.close()
     return start, atlas, fehler
+
+
+def lade_seite(ctx, url, selektor, name, zustand="visible"):
+    """Oeffnet url und wartet auf selektor. Haengt die Seite, wird sie nach NEU_LADEN_SEKUNDEN
+    einmal neu geladen (siehe dort). Gibt die Seite und ihre JS-Fehler-Liste zurueck, die bis
+    zum Schliessen weiter waechst. Haengt auch der zweite Versuch, geht der Fehler nach oben."""
+    versuche = 2 if NEU_LADEN_SEKUNDEN > 0 else 1
+    for versuch in range(1, versuche + 1):
+        eigene = []
+        page = ctx.new_page()
+        page.on("pageerror", lambda e, liste=eigene: liste.append(name + ": " + str(e)[:160]))
+        try:
+            page.goto(url + "?w=%d" % (time.time() * 1000), wait_until="domcontentloaded",
+                      timeout=SEITE_TIMEOUT_MS)
+            page.wait_for_selector(selektor, state=zustand, timeout=SEITE_TIMEOUT_MS)
+            return page, eigene
+        except Exception as e:
+            try:
+                page.close()
+            except Exception:
+                pass
+            if versuch == versuche:
+                raise
+            log("%s haengt (%s), neuer Versuch in %d s" % (name, str(e).splitlines()[0][:120],
+                                                            NEU_LADEN_SEKUNDEN))
+            time.sleep(NEU_LADEN_SEKUNDEN)
 
 
 # ── Pruefungen ──────────────────────────────────────────────────────────────
