@@ -4381,7 +4381,8 @@ def pick_top_news(alle_news, n=3, history=None, featured_links=None, existing_ar
             h = history.get(m.get("link", ""))
             base = max(h["base_score"], _score) if h and h["base_score"] <= HEAL_THRESHOLD else _score
             wert = decay_score(base, _erst(m))
-            return _fallschirm(m.get("link", ""), wert) if _mit_fallschirm else wert
+            wert = _fallschirm(m.get("link", ""), wert) if _mit_fallschirm else wert
+            return _top_halt_deckel(m.get("link", ""), wert)   # Top-Halt (18.12.26)
         # Karte = neuester Artikel der Story (14.09.26, Daniel), bei gleichem Tag
         # der mit dem hoeheren Score. Anker (Cross-Run-Duplikat-Fix) duerfen nie
         # Repraesentant werden; cluster_news() garantiert mind. 1 Nicht-Anker.
@@ -4689,6 +4690,67 @@ def _uebernehme_ausgefallene_feeds(alle_news, vorige_news, ausgefallene_feeds):
         uebernommen.append(eintrag)
         present.add(link)
     return uebernommen
+
+
+# Top-Halt (18.12.26, Daniel: "da muss noch ein wenig verbessert werden" zu den Top 5, dann
+# "Ja, Top-Halt bauen"). news.json entsteht jeden Lauf neu aus den letzten rund 20 Eintraegen
+# je Feed. Schnelle Feeds (SiliconAngle, China AI Labs, AlignedNews, Google-News-Suchen) schieben
+# starke Meldungen nach wenigen Stunden hinaus, dann fehlen sie ganz. Gemessen an 89 Laeufen
+# (08.12. 09 UTC bis 18.12. 06 UTC): 88 von 440 Top-Plaetzen waren im naechsten Lauf weg, 65 Mal
+# war die Story danach nicht mehr in den Top 5. Beispiel Claude Conjectures: 01 UTC Platz 2 mit
+# 67, um 04 UTC fehlte der SiliconAngle-Link, um 06 UTC stand die Story bei 22.
+# Neu: Eine Meldung der vorigen news.json mit Score ab TOP_HALT_MIN_SCORE, hoechstens
+# TOP_HALT_TAGE alt, deren Link in diesem Lauf in keinem Feed mehr steht, wird wie bei einem
+# Feed-Ausfall uebernommen und laeuft ganz normal durch Zusammenfassung, Clustering und Bewertung.
+# Eine gehaltene Meldung verliert je Lauf TOP_HALT_ABZUG Punkte auf ihren base_score aus dem
+# vorigen Lauf (_top_halt_deckel), unter TOP_HALT_MIN_SCORE haelt sie nichts mehr. Ohne Abzug
+# behielte sie ihre Punkte bis zu 2 Tage: nachgespielt kamen dann nur noch 1,5 statt 2,6 neue
+# Meldungen je Lauf in die Top 5, einzelne standen 15 Laeufe oben. Mit Abzug 15: Top-Plaetze im
+# Folgelauf weg 88 -> 21, neue Meldungen je Lauf 2,6 -> 2,4, gehalten je Lauf im Mittel 1,3,
+# hoechstens 5. Dubletten (dub_von) werden nicht gehalten, die Hauptmeldung reicht. Was der Feed
+# noch liefert, aber ein Filter jetzt aussortiert, bleibt draussen (Abgleich gegen alle
+# Feed-Links vor den Filtern). news.json-Feld "top_halt" {Quelle: Anzahl}, Logzeile "Top-Halt".
+# Kill-Switch: TOP_HALT = False.
+TOP_HALT = True
+TOP_HALT_MIN_SCORE = 40
+TOP_HALT_TAGE = 1
+TOP_HALT_ABZUG = 15
+_TOP_HALT_VOR = {}   # Link -> base_score der gehaltenen Meldung im vorigen Lauf (main fuellt)
+
+
+def _top_halt_deckel(link, wert):
+    """Obergrenze fuer gehaltene Meldungen: base_score des vorigen Laufs minus TOP_HALT_ABZUG.
+    Andere Meldungen bleiben unberuehrt. Siehe TOP_HALT."""
+    vor = _TOP_HALT_VOR.get(link) if link else None
+    if vor is None:
+        return wert
+    return min(wert, max(0, vor - TOP_HALT_ABZUG))
+
+
+def _top_halt(feed_links, vorige_news, schon):
+    """Starke Meldungen der vorigen news.json, die nur aus dem RSS-Fenster gerutscht sind,
+    siehe TOP_HALT. feed_links: alle Links, die die Feeds in diesem Lauf lieferten (vor den
+    Filtern). schon: Links, die schon zurueckgeholt sind (wird ergaenzt). Wirft nie."""
+    if not TOP_HALT:
+        return []
+    gehalten = []
+    for n in vorige_news or []:
+        try:
+            link = n.get("link") if isinstance(n, dict) else None
+            if not link or link in feed_links or link in schon or n.get("dub_von"):
+                continue
+            if float(n.get("score") or 0) < TOP_HALT_MIN_SCORE:
+                continue
+            datum = n.get("first_seen") or n.get("date")
+            if not datum or _days_since(datum) > TOP_HALT_TAGE:   # ohne Datum zaehlt _days_since 0
+                continue
+            if _is_roundup(n) or _is_social_echo(n):
+                continue
+        except Exception:
+            continue
+        gehalten.append({k: v for k, v in n.items() if k not in ("dub_von", "dub_quellen")})
+        schon.add(link)
+    return gehalten
 
 def build_history_map(*archive_lists):
     """
@@ -8130,6 +8192,7 @@ def main():
             seen.add(n["link"])
             unique_news.append(n)
     alle_news = unique_news
+    _feed_links = set(seen)     # Top-Halt (18.12.26): alle Feed-Links vor den Filtern
 
     # Wochenzusammenfassungen (Roundups) abtrennen, BEVOR geclustert/bewertet wird.
     # Sonst wirken sie als Keyword-Magnet und blaehen Cluster-Scores auf. Sie bleiben
@@ -8190,14 +8253,17 @@ def main():
     #   2. news.json-Feld "feed_uebernahme" {Quelle: Anzahl} -> ueber die news.json-
     #      Historie auszaehlbar (ox-analyse/entdopplung_wirkung.py, Spalte "uebern.")
     feed_uebernahme = {}
-    if _FEED_AUSFAELLE:
-        _vorige_news = []
+    top_halt_stat = {}          # Top-Halt (18.12.26), siehe TOP_HALT
+    _vorige_news = []
+    if _FEED_AUSFAELLE or TOP_HALT:
         try:
             _vorige_pfad = _early_cfg_base / "news.json"
             if _vorige_pfad.exists():
                 _vorige_news = (json.loads(_vorige_pfad.read_text(encoding="utf-8")) or {}).get("news") or []
         except Exception as e:
-            logger.warning("Feed-Ausfall: vorige news.json nicht lesbar (%s) - keine Uebernahme", e)
+            _vorige_news = []
+            logger.warning("Feed-Ausfall/Top-Halt: vorige news.json nicht lesbar (%s) - keine Uebernahme", e)
+    if _FEED_AUSFAELLE:
         _present_recall = {n.get("link") for n in recalled_items}
         for _r in _uebernehme_ausgefallene_feeds(alle_news, _vorige_news, _FEED_AUSFAELLE):
             if _r.get("link") in _present_recall:
@@ -8207,6 +8273,15 @@ def main():
         for _q in sorted(_FEED_AUSFAELLE):
             logger.warning("Feed-Ausfall [%s]: %d Artikel aus voriger news.json uebernommen",
                            _q, feed_uebernahme.get(_q, 0))
+    _halt_links = set()
+    _TOP_HALT_VOR.clear()
+    if TOP_HALT:
+        try:
+            for _r in _top_halt(_feed_links, _vorige_news, {n.get("link") for n in recalled_items}):
+                recalled_items.append(_r)
+                _halt_links.add(_r.get("link"))
+        except Exception as e:
+            logger.warning("Top-Halt uebersprungen (Pipeline unbeeinflusst): %s", e)
     # 15.11.26: Werbung auch beim Zurueckholen draussen lassen (der Werbe-Filter oben lief
     # nur ueber die frischen RSS-Eintraege, archive.json und die vorige news.json koennen
     # noch Alt-Eintraege von vor einem neuen Filter enthalten).
@@ -8217,9 +8292,21 @@ def main():
         _roh_recall = load_summary_cache(_early_cfg_base)
         recalled_items = [r for r in recalled_items if not _ist_podcast_newsletter(
             r, (_roh_recall.get(r.get("link")) or {}).get("title_orig") or "")]
+    if TOP_HALT:
+        _gehalten = [r for r in recalled_items if r.get("link") in _halt_links]
+        for _r in _gehalten:
+            top_halt_stat[_r.get("source")] = top_halt_stat.get(_r.get("source"), 0) + 1
+            try:
+                _TOP_HALT_VOR[_r["link"]] = float(_r.get("base_score", _r.get("score")) or 0)
+            except (TypeError, ValueError):
+                _TOP_HALT_VOR[_r["link"]] = float(TOP_HALT_MIN_SCORE)
+        logger.info("Top-Halt: %d Meldungen gehalten (Score ab %d, hoechstens %d Tag alt, nicht mehr im Feed): %s",
+                    len(_gehalten), TOP_HALT_MIN_SCORE, TOP_HALT_TAGE,
+                    ["%s %s: %s" % (_r.get("score"), _r.get("source"), (_r.get("title") or "")[:50])
+                     for _r in _gehalten])
     if recalled_items:
         logger.info(
-            "%d Artikel zurueckgeholt (Pin/regional aus archive.json, Feed-Ausfall aus voriger news.json): %s",
+            "%d Artikel zurueckgeholt (Pin/regional aus archive.json, Feed-Ausfall und Top-Halt aus voriger news.json): %s",
             len(recalled_items), [r.get("title", "")[:50] for r in recalled_items],
         )
         alle_news.extend(recalled_items)
@@ -8600,6 +8687,18 @@ def main():
                                              _fallschirm_gehalten, s.get("title_de", n.get("title", "")))
         except Exception as e:
             logger.warning("Score-Fallschirm fuer %s uebersprungen: %s", link[:80], e)
+        # Top-Halt (18.12.26): gehaltene Meldungen verlieren je Lauf TOP_HALT_ABZUG Punkte.
+        # Nach dem Fallschirm, der sonst den alten Wert stuetzen wuerde. Nie blockierend.
+        if _TOP_HALT_VOR:
+            try:
+                _gedeckelt = _top_halt_deckel(link, base_score)
+                if _gedeckelt < base_score:
+                    base_score = _gedeckelt
+                    _fk = _fallschirm_schluessel(link)
+                    if _fk in _fallschirm_neu:
+                        _fallschirm_neu[_fk] = int(min(_fallschirm_neu[_fk], base_score))
+            except Exception as e:
+                logger.warning("Top-Halt-Abzug fuer %s uebersprungen: %s", link[:80], e)
         # Vorschaubild (og:image) – aus Cache oder einmalig serverseitig holen.
         # Frisch aufgeloest und noch ohne Bild: SOFORT ueber die Verlagsadresse
         # versuchen, nicht erst nach IMG_RETRY_DAYS - bisher gab es fuer diese
@@ -8948,6 +9047,7 @@ def main():
         "posts":    posts_list,
         "roundups": roundups_list,
         "feed_uebernahme": feed_uebernahme,
+        "top_halt": top_halt_stat,
         "gn_aufloesung": dict(_gn_stat),
         "belegarchiv": beleg_stat,
         "briefing": _tagesbriefing(news_list, proj_dir if proj_dir.exists() else Path("."),
