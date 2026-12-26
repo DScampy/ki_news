@@ -2008,10 +2008,33 @@ MODELLE = [
     # /api/v1/models/poolside/laguna-s-2.1:free/endpoints liefert "endpoints": [] (ohne
     # :free genauso), im Katalog steht kein Poolside-Modell mehr, also kein Nachfolger.
     # Produktion 31.10.-06.11.: 57x HTTP 404, 0 Treffer. Letzter Erfolg 29.10.
-    # Damit ist nemotron-ultra oben der einzige Gratis-Slot in MODELLE. Neuen Gratis-Slot
+    # Damit war nemotron-ultra oben der einzige Gratis-Slot (bis 26.12.26, siehe unten). Neuen Gratis-Slot
     # erst nach Produktionsformat-Test aufnehmen, nicht auf Verdacht.
-    "google/gemma-3-27b-it",                            # Letzter Fallback
+    "google/gemma-3-27b-it",                            # letzter bezahlter Fallback
+    # 26.12.26 Notnagel ohne Guthaben. Am 23.12. war das OpenRouter-Guthaben leer (HTTP 402) und
+    # nemotron-ultra oben seit 24.12. tot (HTTP 404), 785 Pakete in Folge ohne Uebersetzung.
+    # Bewusst GANZ hinten: mit Guthaben uebersetzen die besseren bezahlten Modelle, ohne Guthaben
+    # kosten deren Absagen rund 1 s je Paket. Produktionsformat-Test 26.12. (3 Laeufe, ohne
+    # Nachdenken, Waermegrad 0,3): 19 von 24, 44 von 48 und 43 von 48 Artikeln, meist 5 bis 8 s
+    # je Paket. Inhalt meist richtig, Deutsch schwaecher als bei nemotron-ultra (verlorene
+    # Umlaute und Prompt-Woerter faengt _item_kaputt ab). Getestet und NICHT aufgenommen:
+    # glm-5.3:free, intellect-4:free, particle-1:free, gemma-4-31b:free, gemma-4-26b:free
+    # (0 bis 4 von 24, 429 oder 402), flint-v1.1:free (400), nemotron-3.5-lightning:free und
+    # nemotron-3-nano-omni:free (23 und 24 von 24, aber mehrere Sinnfehler).
+    "nvidia/nemotron-3.5-super-vl:free",
 ]
+# Waermegrad je Modell, nur in summarize_news. Nicht genannte Modelle laufen wie bisher ohne Angabe.
+UEBERSETZUNG_WAERME = {"nvidia/nemotron-3.5-super-vl:free": 0.3}
+# 26.12.26 Zwei Sperren in _item_kaputt, beide aus dem Modelltest. Gemessen an 5070 Eintraegen im
+# summary-cache: 4 und 9 Treffer, alle echte Fehler. Verworfene Artikel fragt die Nachzuegler-Runde neu.
+# 1) Woerter aus unserem Prompt: "Kein Anriss vorhanden.", "laut Anriss", "Der Original-Titel fragt".
+_PROMPTWORT = re.compile(r"\bAnriss\b|\bOriginal-?Titel\b|^\W*keiner\W*$", re.I)
+# 2) Verlorene Umlaute: "veroffentlicht", "konnen", "groe". Nur Formen, die es ohne Umlaut nicht gibt.
+_UMLAUT_WEG = re.compile(
+    r"\b(?:[Ff]ur|uber|[Gg]egenuber|[Dd]aruber|konnen|konne|mussen|musse|wahrend|zuruck|spater|funf|schlagt|horen"
+    r"|groe[nmrs]?|starkere[nmrs]?|[Vv]eroffentlich\w*|(?:ein|durch|aus)gefuhrt\w*|\w*fuhrung(?:en|s\w*)?"
+    r"|[Kk]unstlich\w*|[Kk]unftig\w*|[Zz]usatzlich\w*|[Mm]oglich\w*|[Uu]nterstutz\w*|[Vv]erandert\w*"
+    r"|[Vv]erfugbar\w*|Geschaft\w*|Anhanger\w*|Prasident\w*|Behorde\w*|Sudkorea\w*|[Ee]rklart\w*)\b")
 NACHZUEGLER_MAX = 12   # 02.10.26: einzeln aussortierte Artikel bekommen eine zweite Runde (0 = aus)
 
 # 30.11.26 Blindvergleich der Uebersetzung (Daniel: "du darfst das einbauen", Entscheidungsvorlage
@@ -2107,6 +2130,67 @@ def _waechter_pruefen(versucht, ok_je_modell, geprueft, verworfen):
         meldungen.append("Sprach-Guard verwirft %d von %d Artikeln (%.0f %%) - die Seite duennt aus."
                          % (verworfen, geprueft, 100.0 * verworfen / geprueft))
     return meldungen
+
+
+# Guthaben-Warnung (26.12.26): Am 23.12. war das OpenRouter-Guthaben leer. Gemerkt hat es
+# erst der Waechter oben, da war die Uebersetzung schon ausgefallen. Diese Warnung kommt vorher,
+# am Laufende per Telegram, hoechstens einmal je UTC-Tag (Datum in telegram_state.json).
+# Der Betrag steht NUR in der Telegram-Nachricht: ki_news.log und telegram_state.json sind oeffentlich.
+# Kill-Switch: GUTHABEN_WARN_DOLLAR = 0.
+GUTHABEN_WARN_DOLLAR = 3.0
+
+
+def _guthaben_lesen():
+    """Restguthaben bei OpenRouter in Dollar oder None, wenn es nicht lesbar ist."""
+    req = urllib.request.Request("https://openrouter.ai/api/v1/credits",
+                                 headers={"Authorization": f"Bearer {OPENROUTER_KEY}"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            d = json.loads(r.read())["data"]
+        return float(d["total_credits"]) - float(d["total_usage"])
+    except HTTPError as e:
+        logger.warning("Guthaben nicht lesbar: HTTP %s", e.code)
+    except Exception as e:
+        logger.warning("Guthaben nicht lesbar: %s", type(e).__name__)
+    return None
+
+
+def _guthaben_melden(pfad="telegram_state.json"):
+    """Warnt Daniel, bevor das Guthaben leer ist. Gibt fuer Log und Test einen kurzen Status zurueck."""
+    if GUTHABEN_WARN_DOLLAR <= 0 or not OPENROUTER_KEY:
+        return "aus"
+    rest = _guthaben_lesen()
+    if rest is None:
+        return "nicht lesbar"
+    if rest >= GUTHABEN_WARN_DOLLAR:
+        logger.info("Guthaben: ueber der Warnschwelle")
+        return "ok"
+    logger.warning("Guthaben: unter der Warnschwelle, OpenRouter aufladen")
+    print("::warning title=OpenRouter-Guthaben::unter der Warnschwelle, bitte aufladen", flush=True)
+    heute = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    try:
+        stand = json.loads(Path(pfad).read_text(encoding="utf-8"))
+    except Exception:
+        # Ohne lesbare Datei nicht senden: Ein Neuschreiben wuerde sent_links verlieren.
+        logger.warning("Guthaben: %s nicht lesbar, keine Nachricht", pfad)
+        return "kein Stand"
+    if stand.get("guthaben_gewarnt") == heute:
+        return "heute schon gewarnt"
+    if not TELEGRAM_TOKEN:
+        return "kein Token"
+    if rest <= 0:
+        text = ("\u26a0\ufe0f <b>OpenRouter-Guthaben ist leer</b>\nPosts, Bewertung und Recherche fallen aus, "
+                "die Übersetzung hängt allein an den Gratis-Modellen.")
+    else:
+        text = ("\u26a0\ufe0f <b>OpenRouter-Guthaben wird knapp</b>\nNoch %s Dollar. Ist es leer, fallen Posts, "
+                "Bewertung und Recherche aus." % ("%.2f" % rest).replace(".", ","))
+    if not _telegram_send_message(text + "\nAufladen: https://openrouter.ai/settings/credits"):
+        return "Versand fehlgeschlagen"
+    stand["guthaben_gewarnt"] = heute
+    Path(pfad).write_text(json.dumps(stand, ensure_ascii=False, indent=2), encoding="utf-8")
+    return "gewarnt"
+
+
 _VERWORFEN_LISTE = []   # 25.09.26 (D4): dieselben Artikel einzeln, -> verworfen.json
 
 
@@ -5954,6 +6038,8 @@ News:
                 }
                 if UEBERSETZUNG_NVIDIA_OHNE_DENKEN and modell.startswith("nvidia/"):
                     _nutzlast["reasoning"] = {"enabled": False}
+                if modell in UEBERSETZUNG_WAERME:
+                    _nutzlast["temperature"] = UEBERSETZUNG_WAERME[modell]
                 data = json.dumps(_nutzlast).encode()
                 req = urllib.request.Request(url, data=data, headers={
                     "Authorization": f"Bearer {OPENROUTER_KEY}",
@@ -6081,6 +6167,11 @@ News:
                             return "Titel endet auf Abkuerzung"
                         if s and s[-1] not in ".!?\"'”":
                             return "Zusammenfassung abgebrochen"
+                        # 26.12.26, Funde im Modelltest: siehe _PROMPTWORT und _UMLAUT_WEG.
+                        if _PROMPTWORT.search(t) or _PROMPTWORT.search(s):
+                            return "Prompt-Wort im Text"
+                        if _UMLAUT_WEG.search(t + " " + s):
+                            return "Umlaute verloren"
                         if _has_foreign_script(t) or _has_foreign_script(s):
                             return "fremdes Schriftsystem"
                         # 19.11.26: alle anderen fremden Schriften, mit Abgleich gegen das
@@ -8555,8 +8646,10 @@ def main():
     # ── Telegram-Delta: nur NEUE Top-Storys senden, 1 Nachricht pro Story ──
     tg_state_file = Path("telegram_state.json")
     tg_sent = {}
+    _tg_stand = {}
     try:
-        tg_sent = json.loads(tg_state_file.read_text(encoding="utf-8")).get("sent_links", {})
+        _tg_stand = json.loads(tg_state_file.read_text(encoding="utf-8"))
+        tg_sent = _tg_stand.get("sent_links", {})
     except Exception:
         pass
     # p.get("teaser")-Filter (03.07.26): Stories ohne (oder mit verworfenem,
@@ -8591,7 +8684,9 @@ def main():
             tg_sent = dict(sorted(tg_sent.items(), key=lambda kv: str(kv[1]))[-_tg_max:])
         try:
             tg_state_file.write_text(
-                json.dumps({"sent_links": tg_sent, "stand": jetzt}, ensure_ascii=False, indent=2),
+                json.dumps({**({"guthaben_gewarnt": _tg_stand["guthaben_gewarnt"]}
+                               if _tg_stand.get("guthaben_gewarnt") else {}),
+                            "sent_links": tg_sent, "stand": jetzt}, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
         except Exception as e:
@@ -9429,6 +9524,10 @@ def main():
                                    + "\nModelle/OpenRouter-Guthaben pruefen (modell_check.py).")
     except Exception as e:      # Bilanz darf den Lauf nie kippen
         logger.warning("Bilanz-Zeile fehlgeschlagen: %s", e)
+    try:
+        _guthaben_melden()
+    except Exception as e:      # die Guthaben-Warnung auch nicht
+        logger.warning("Guthaben-Warnung fehlgeschlagen: %s", type(e).__name__)
 
     logger.info("KI News Lauf abgeschlossen.")
 
