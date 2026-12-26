@@ -1885,6 +1885,15 @@ MAX_LLM_NEWS = 5
 # aufgebraucht?)", 5 leere/kaputte JSON-Antworten, 3 abgeschnittene Strings. Gleiches Muster wie 14.08.
 # (siehe Kommentar in _call_llm_api). VERMUTUNG, nicht bewiesen. Kill-Switch: False.
 UEBERSETZUNG_NVIDIA_OHNE_DENKEN = True
+# 26.12.26 Claude uebersetzt zuerst, aber ueber OpenRouter und nur als erster Eintrag der Kette
+# (Daniel: "ueber Openrouter bleiben", falls das Claude-Abo einmal kleiner wird). Reihenfolge bei
+# OpenRouter: zuerst Daniels eigener Claude-Schluessel (dort als "Prioritized" hinterlegt, bezahlt aus
+# dem Monatsguthaben des Abos), dann dasselbe Modell auf OpenRouter-Guthaben (0,10/0,50 Dollar je 1 Mio.
+# Token, etwa wie gemini-2.5-flash-lite). Geht beides nicht, folgt wie immer das naechste Modell.
+# WICHTIG: Bei leerem OpenRouter-Konto antwortet OpenRouter auch mit eigenem Schluessel HTTP 402
+# (Probe 26.12.: 3 von 3). Ein kleines Guthaben muss also immer drauf sein.
+# Kill-Switch: UEBERSETZUNG_CLAUDE = "".
+UEBERSETZUNG_CLAUDE = "anthropic/claude-haiku-5.5"
 MODELLE = [
     # Free-Modelle – Gemma zuerst (empirisch: llama/hermes dauerhaft auf 429)
     # 14.09.26 NEU GEORDNET (ox-analyse/MODELLCHECK_140926.md). Log-Bilanz 10 Laeufe
@@ -2023,6 +2032,8 @@ MODELLE = [
     # nemotron-3-nano-omni:free (23 und 24 von 24, aber mehrere Sinnfehler).
     "nvidia/nemotron-3.5-super-vl:free",
 ]
+if UEBERSETZUNG_CLAUDE:
+    MODELLE.insert(0, UEBERSETZUNG_CLAUDE)
 # Waermegrad je Modell, nur in summarize_news. Nicht genannte Modelle laufen wie bisher ohne Angabe.
 UEBERSETZUNG_WAERME = {"nvidia/nemotron-3.5-super-vl:free": 0.3}
 # 26.12.26 Zwei Sperren in _item_kaputt, beide aus dem Modelltest. Gemessen an 5070 Eintraegen im
@@ -2030,11 +2041,31 @@ UEBERSETZUNG_WAERME = {"nvidia/nemotron-3.5-super-vl:free": 0.3}
 # 1) Woerter aus unserem Prompt: "Kein Anriss vorhanden.", "laut Anriss", "Der Original-Titel fragt".
 _PROMPTWORT = re.compile(r"\bAnriss\b|\bOriginal-?Titel\b|^\W*keiner\W*$", re.I)
 # 2) Verlorene Umlaute: "veroffentlicht", "konnen", "groe". Nur Formen, die es ohne Umlaut nicht gibt.
-_UMLAUT_WEG = re.compile(
-    r"\b(?:[Ff]ur|uber|[Gg]egenuber|[Dd]aruber|konnen|konne|mussen|musse|wahrend|zuruck|spater|funf|schlagt|horen"
-    r"|groe[nmrs]?|starkere[nmrs]?|[Vv]eroffentlich\w*|(?:ein|durch|aus)gefuhrt\w*|\w*fuhrung(?:en|s\w*)?"
-    r"|[Kk]unstlich\w*|[Kk]unftig\w*|[Zz]usatzlich\w*|[Mm]oglich\w*|[Uu]nterstutz\w*|[Vv]erandert\w*"
-    r"|[Vv]erfugbar\w*|Geschaft\w*|Anhanger\w*|Prasident\w*|Behorde\w*|Sudkorea\w*|[Ee]rklart\w*)\b")
+#    26.12.26 abends erweitert (Lauf 16 UTC: "einschrankt", "fugt", "KI-Angste" gingen durch). Grundlage
+#    sind die haeufigsten Umlautwoerter im summary-cache. Bewusst NICHT dabei, weil es das Wort ohne
+#    Umlaut gibt: wurde, konnte, hatte, mochte, hoher, langer, Losung, losen, gestutzt, Lucke, Lander,
+#    Plane, Falle, Schaden, lasst, halt, Handler, Kaufer, Grunder, Bucher (Nachnamen). "Prufrock" ist
+#    eine Maschine der Boring Company.
+_UMLAUT_WEG = re.compile(r"\b(?:" + "|".join((
+    r"[Ff]ur|(?:da|hier|wo)fur|uber|(?:[Gg]egen|[Dd]ar|hier|wor)uber|konnen|konne|mussen|musse|[Ww]ahrend",
+    r"[Zz]uruck\w*|Ruck(?:kehr|tritt|gang|zug|schlag)\w*|spater\w*|[Ff]unf|zwolf|schlagt|horen|gehort|Anhorung\w*",
+    r"groe[nmrs]?|großte[nmrs]?|starkere[nmrs]?|starkste[nmrs]?|starkt|[Vv]erstark(?:t|en)",
+    r"\w*[Oo]ffentlich\w*|(?:er|ge)?offn(?:et\w*|en|ung\w*)|Eroffnung\w*",
+    r"\w*gefuhrt\w*|\w*fuhrung(?:en|s\w*)?|\w*[Ff]uhrungs\w+|\w*fuhrt|fuhrende[nmrs]?|(?:ein|aus|durch)zufuhren",
+    r"[Uu]ber(?:nahm|nehm|nimm|nomm|wach|pruf|trag|treff|triff|troff|setz|sicht|hol|arbeit|rasch|zeug)\w*",
+    r"[Kk]unstlich\w*|\w*[Kk]unftig\w*|[Zz]usatzlich\w*|\w*[Mm]oglich\w*|[Uu]nterstutz\w*|KI-gestutzt\w*",
+    r"[Vv]erander\w*|Anderung\w*|geandert\w*|[Vv]erfug\w*|(?:hin)?(?:zu)?(?:ge)?fugt\w*|hinzu(?:zu)?fugen",
+    r"(?:[Ee]in|[Bb]e)(?:ge|zu)?schrank\w*|\w+beschrankung\w*|[Vv]erscharf\w*|[Vv]erzoger\w*|[Vv]erlanger\w*",
+    r"Geschaft\w*|Anhanger\w*|\w*[Pp]rasident\w*|\w*[Pp]rasent\w*|\w*[Bb]ehorde\w*|\w*[Aa]ngsten?|Vorwurfen?",
+    r"Sudkorea\w*|Sudost\w*|[Ee]uropaisch\w*|(?:aus|in)landisch\w*|[Ee]rklar\w*|[Bb]estatig\w*|[Bb]enotig\w*",
+    r"(?:[Aa]n(?:ge)?)?kundigt\w*|[Aa]nkundig\w*|Kundigung\w*|\w*[Ff]ahig\w*|\w*[Pp]ruf(?!rock)\w*|[Bb]efurcht\w*",
+    r"\w*[Nn]achste?[nmrs]?|\w*[Ss]tandig\w*|\w*[Aa]bhangig\w*|[Ee]rhoh\w*|[Tt]atsachlich\w*|\w*gunstig\w*",
+    r"[Gg]efahrlich\w*|[Gg]efahrde\w*|\w*[Pp]ersonlich\w*|\w*[Ss]chlussel\w*|[Gg]esprach\w*|Geruchten?",
+    r"\w*(?:tag|jahr|wochent)lich\w*|[Aa]hnlich\w*|[Vv]organger\w*|Okosystem\w*|[Ee]rganz\w*|[Ee]nttausch\w*",
+    r"[Mm]itgrunder\w*|[Gg]egrundet\w*|Grundung\w*|Verkaufer\w*|Borsen\w+|(?:Milliard|Million)ar(?:e|en|s|in)?",
+    r"Kapazitat\w*|\w{3,}[^\Wbz]itat(?:en|s)?|(?:be)?kampf(?:t|te|en)|[Bb]ewaltig\w*|lauft|fallt|wachst|verlasst",
+    r"[Ww]ettrusten|(?:Aktien|Finanz|Kapital)markten?|Markten?|Beitragen?|Bemuhung\w*|[Ee]nthull\w*|[Ss]chutz(?:t|en)",
+)) + r")\b")
 NACHZUEGLER_MAX = 12   # 02.10.26: einzeln aussortierte Artikel bekommen eine zweite Runde (0 = aus)
 
 # 30.11.26 Blindvergleich der Uebersetzung (Daniel: "du darfst das einbauen", Entscheidungsvorlage
@@ -5857,6 +5888,17 @@ def summarize_news(alle_news, summary_cache=None):
                 logger.warning("Fremde Buchstaben %r im Cache, neu uebersetzen: %s", _fremd,
                                c["title_de"][:80])
                 c = None
+        # 26.12.26: dasselbe fuer englische Kurztexte und verlorene Umlaute (siehe _item_kaputt).
+        if c and c.get("title_de"):
+            if (c.get("summary") and not _looks_german(c["summary"])) or \
+               _UMLAUT_WEG.search(c["title_de"] + " " + (c.get("summary") or "")):
+                logger.warning("Kurztext nicht deutsch oder Umlaute verloren im Cache, neu uebersetzen: %s",
+                               c["title_de"][:80])
+                # Klappt es nicht, bleibt der alte Text stehen. Ohne ihn stuende hier der englische
+                # Originaltitel, und der Sprach-Guard wuerde die ganze Meldung entfernen.
+                result[i] = {"title_de": _umlaute_reparieren(c["title_de"]),
+                             "summary": _umlaute_reparieren(c.get("summary", ""))}
+                c = None
         if c and c.get("title_de"):
             # 19.10.26: auch Cache-Eintraege reparieren (Umschrift aus frueheren Laeufen)
             result[i] = {"title_de": _umlaute_reparieren(c["title_de"]),
@@ -6015,6 +6057,7 @@ Wichtig:
 - title_de MUSS GENAU EIN Satz sein (genau EIN Satzzeichen . oder ! am Ende, sonst nichts) – KEIN zweiter Satz mit weiteren Erlaeuterungen ("...ins Auge gefasst. Dies koennte..."). Alles ueber den Kern-Fakt Hinausgehende (Einordnung, Kontext, Vermutungen zur Bedeutung) gehoert in summary, NIEMALS in title_de. Card-Rendering nutzt title_de als feste Kachel-Ueberschrift – ein zweisaetziger Titel sprengt das Layout.
 - Schreibe echte deutsche Umlaute und ß (ä, ö, ü, Ä, Ö, Ü, ß), NIEMALS ae/oe/ue/ss als Ersatz ("für", nicht "fuer")
 - Jede id muss vorkommen (1 bis {len(batch)})
+- Die Woerter "Anriss" und "Original-Titel" NIE in title_de oder summary schreiben, auch nicht "laut Anriss": der Leser sieht nur deinen Text
 - Nur das JSON-Array zurueckgeben, sonst nichts
 
 News:
@@ -6037,6 +6080,10 @@ News:
                     "max_tokens": 1500
                 }
                 if UEBERSETZUNG_NVIDIA_OHNE_DENKEN and modell.startswith("nvidia/"):
+                    _nutzlast["reasoning"] = {"enabled": False}
+                # 26.12.26: Haiku 5.5 denkt sonst von selbst nach, das ginge von den 1500 Tokens ab.
+                # Kein Waermegrad: Claude lehnt temperature mit HTTP 400 ab.
+                if modell == UEBERSETZUNG_CLAUDE:
                     _nutzlast["reasoning"] = {"enabled": False}
                 if modell in UEBERSETZUNG_WAERME:
                     _nutzlast["temperature"] = UEBERSETZUNG_WAERME[modell]
@@ -6172,6 +6219,10 @@ News:
                             return "Prompt-Wort im Text"
                         if _UMLAUT_WEG.search(t + " " + s):
                             return "Umlaute verloren"
+                        # 26.12.26: Der Sprach-Guard prueft nur den Titel. Vier CNBC-Meldungen kamen
+                        # mit deutschem Titel und englischem Kurztext auf die Seite.
+                        if s and not _looks_german(s):
+                            return "Kurztext nicht deutsch"
                         if _has_foreign_script(t) or _has_foreign_script(s):
                             return "fremdes Schriftsystem"
                         # 19.11.26: alle anderen fremden Schriften, mit Abgleich gegen das
@@ -9505,8 +9556,9 @@ def main():
         # ueberlesen wie die stumme Actions-Ausgabe des Modell-Waechters.
         # Zusaetzlich von >50% auf >=70% angehoben: dass EIN Free-Slot die
         # Mehrheit traegt, ist bei acht Modellen mit Rate-Limit normal.
-        if _ok_gesamt >= 8 and max(_BATCH_OK.values()) >= _ok_gesamt * 0.7:
-            _top = max(_BATCH_OK.items(), key=lambda kv: kv[1])
+        # 26.12.26: Traegt Claude die Mehrheit, ist das gewollt (UEBERSETZUNG_CLAUDE), keine Warnung.
+        _top = max(_BATCH_OK.items(), key=lambda kv: kv[1]) if _BATCH_OK else ("", 0)
+        if _ok_gesamt >= 8 and _top[1] >= _ok_gesamt * 0.7 and _top[0] != UEBERSETZUNG_CLAUDE:
             logger.warning(
                 "BILANZ-WARNUNG: %s traegt %d von %d erfolgreichen Batches - die Modellliste "
                 "ist halb tot. modell_check.py pruefen und Free-Slots nachbesetzen.",
