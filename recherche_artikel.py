@@ -268,15 +268,27 @@ PRUEFUNG_VERSION = 7             # 3: Fundstelle (29.10.), 4: Pruefer statt Jev,
 # keinen Artikel gerettet und fliegt deshalb raus. DeepSeek stand vorher an dritter Stelle und
 # kam wegen MAX_SCHREIBVERSUCHE = 2 nie dran. Welches Modell schrieb, steht im Register (modell).
 # Rueckweg: alte Liste ["anthropic/claude-sonnet-5.5", "google/gemini-3.8-flash", "deepseek/deepseek-v4.1-flash"]
-MODELLE = ["deepseek/deepseek-v4.1-flash", "anthropic/claude-sonnet-5.5"]
-MAX_SCHREIBVERSUCHE = 2
+# 26.12.26 (Daniel: "Ja, so bauen"): Claude zuerst, denn Claude-Anfragen zahlt jetzt das Claude-Guthaben
+# (eigener Schluessel bei OpenRouter), nicht mehr das OpenRouter-Guthaben. Log 15.12. bis 23.12.: DeepSeek
+# schrieb 51 Texte, 9 bestanden Regeln und Pruefer (18 %). Sonnet bekam 30 davon, 10 bestanden (33 %).
+# Reihenfolge: Sonnet, bei Ablehnung Opus, zuletzt DeepSeek. DeepSeek haengt nicht an Claude: Ist das
+# Claude-Guthaben leer oder faellt der Schluessel weg, antwortet OpenRouter mit einem Fehler und DeepSeek
+# schreibt wie bisher. Etwas Guthaben muss auf OpenRouter trotzdem liegen, sonst lehnt es alles ab (402).
+# Opus 5.6 ist hier noch ungemessen. Preise je Mio. Tokens: Sonnet 2 $/10 $, Opus 4 $/20 $.
+# Kill-Switch: MODELLE = ["deepseek/deepseek-v4.1-flash", "anthropic/claude-sonnet-5.5"], MAX_SCHREIBVERSUCHE = 2
+MODELLE = ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.6", "deepseek/deepseek-v4.1-flash"]
+MAX_SCHREIBVERSUCHE = 3
+# Der Schritt im Workflow darf 6 Minuten laufen, danach waere auch ein fertiger Text verloren. Laeuft das
+# Skript schon laenger als SCHREIB_ZEIT Sekunden, faengt kein weiteres Modell mehr an.
+SCHREIB_ZEIT = 200
+_START = time.monotonic()
 # Pruefer-Zweitversuch (24.11.26, Daniel "A bauen"): Bisher lief der Pruefer nur einmal nach der
 # Schreibschleife. Hielt DeepSeek alle Regeln ein und der Pruefer fand etwas, wurde der Text sofort
 # Entwurf und Sonnet kam nie dran. Fall 24.11. 04 UTC: Huang-Rueckkehr (Grosslage, 19 Medien), ein
 # einziger Fund ("republikanischer Senator Jack Reed", Reed ist Demokrat). Register 10.11. bis 24.11.:
 # 11 von 25 Entwuerfen scheiterten so (9 mit 1 Fund), beim Pruefer kam Sonnet 5 von 7, DeepSeek
 # 10 von 21 durch. Jetzt schreibt nach einem Pruefer-Fund das naechste Modell neu, der Pruefer
-# prueft erneut. Scheitert auch das, bleibt der Text mit weniger Problemen (Fallback: der erste).
+# prueft erneut. Scheitert auch das, bleibt der beste Text, siehe _rang (seit 26.12.26, drei Schreiber).
 # Kein Zweitversuch, wenn der Pruefer selbst ausfiel (kein Urteil). Kosten etwa 0,03 bis 0,05 $ je
 # Fall. Log: PRUEFER-ZWEITVERSUCH, Register: pruefer.zweitversuch. Kill-Switch: False.
 PRUEFER_ZWEITVERSUCH = True
@@ -1101,8 +1113,9 @@ def prompt(quellen, alt=None, fall=False):
 
 def _anfrage(p, modell, key, reasoning, system="", temperature=0.3):
     nachrichten = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": p}]
-    nutzlast = {"model": modell, "max_tokens": 8000, "temperature": temperature,
-                "messages": nachrichten, "usage": {"include": True}}
+    nutzlast = {"model": modell, "max_tokens": 8000, "messages": nachrichten, "usage": {"include": True}}
+    if not modell.startswith("anthropic/"):   # Claude kennt laut OpenRouter-Katalog keine temperature
+        nutzlast["temperature"] = temperature
     if reasoning:
         nutzlast["reasoning"] = reasoning
     req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions",
@@ -1134,9 +1147,24 @@ def _schreib_reasoning(modell):
     # 10.11.26: DeepSeek v4.1 Flash haelt sich nicht an effort "low". Am 09.11. hat es zweimal alle
     # 8000 Tokens zum Denken verbraucht (reasoning_tokens 8000, finish_reason=length, 0 Zeichen Text),
     # dann musste Sonnet ran. Im OpenRouter-Katalog steht fuer DeepSeek reasoning.mandatory False,
-    # fuer Sonnet True. Darum nur bei DeepSeek Denken aus, mit demselben Schalter wie Nemotron im
+    # fuer Sonnet und Opus True. Darum nur bei DeepSeek Denken aus, mit demselben Schalter wie Nemotron im
     # Pruefer. Rueckweg: hier wieder fuer alle {"effort": "low", "exclude": True} zurueckgeben.
     return {"enabled": False} if modell.startswith("deepseek/") else {"effort": "low", "exclude": True}
+
+
+def _rang(artikel, fehler, modell, pinfo):
+    """Reihenfolge, wenn mehrere Modelle geschrieben haben, kleiner ist besser (26.12.26, drei Schreiber).
+    Bestanden, dann nur Pruefer-Funde, dann kein Pruefer-Urteil, dann Regelverstoesse, zuletzt ohne Titel.
+    In derselben Stufe zaehlen weniger Funde, bei Gleichstand Claude vor DeepSeek."""
+    if not artikel.get("titel"):
+        stufe = 4
+    elif not fehler:
+        stufe = 0
+    elif pinfo.get("modell"):
+        stufe = 1
+    else:
+        stufe = 2 if pinfo else 3        # pinfo ohne Modell: alle Pruefer ausgefallen, leer: nie geprueft
+    return stufe, len(fehler), not modell.startswith("anthropic/")
 
 
 def schreibe(p, modell, key):
@@ -1174,8 +1202,13 @@ def schreibe(p, modell, key):
         # 10.11.26: Auch bei Erfolg Verbrauch zeigen. Bisher stand er nur im Fehlerfall im Log, so war
         # nicht zu sehen, wie knapp ein Artikel am 8000er-Budget lag und was der Schreiber kostet.
         u = roh.get("usage") or {}
+        # 26.12.26: is_byok zeigt, dass der eigene Claude-Schluessel zahlte und nicht das OpenRouter-Guthaben.
+        eigen = (f", eigener Schlüssel zahlte {(u.get('cost_details') or {}).get('upstream_inference_cost')} $"
+                 if u.get("is_byok") else
+                 ", ACHTUNG: OpenRouter-Guthaben zahlte" if modell.startswith("anthropic/") else "")
         print(f"[RECHERCHE] {modell}: {u.get('completion_tokens')} Tokens Ausgabe, davon "
-              f"{(u.get('completion_tokens_details') or {}).get('reasoning_tokens')} Denken, {u.get('cost')} $")
+              f"{(u.get('completion_tokens_details') or {}).get('reasoning_tokens')} Denken, {u.get('cost')} $"
+              f"{eigen}")
     absaetze = [{"text": _zahlformat(_sauber(x.get("text"))), "quellen": [int(q) for q in x.get("quellen") or []
                                                                           if str(q).isdigit()]}
                 for x in a.get("absaetze") or [] if isinstance(x, dict)]
@@ -2994,14 +3027,19 @@ def main():
                    fall=bool(k.get("linie")))
         artikel, fehler, modell, jev_werte, pinfo = None, ["kein Modell lieferte Text"], "", [], {}
         schreiber = MODELLE[:MAX_SCHREIBVERSUCHE]
-        gemerkt = None                   # Pruefer-Zweitversuch: erster Text, der nur am Pruefer scheiterte
+        texte, ausfaelle = [], []        # texte: (artikel, fehler, modell, pinfo) je geschriebenem Text
+        erst = None                      # Pruefer-Zweitversuch: erster Text, der nur am Pruefer scheiterte
+        versuche = 0
         for nr, modell in enumerate(schreiber, 1):
-            pinfo = {}
+            if nr > 1 and time.monotonic() - _START > SCHREIB_ZEIT:
+                print(f"[RECHERCHE] Zeit fast um ({time.monotonic() - _START:.0f} s), {modell} schreibt nicht mehr")
+                break
+            versuche, pinfo = nr, {}
             try:
                 artikel = schreibe(p, modell, key)
             except Exception as e:
                 print(f"[RECHERCHE] {modell}: {type(e).__name__} {getattr(e, 'code', '')} {getattr(e, 'text', '')}".rstrip())
-                artikel, fehler = None, [f"{modell}: {type(e).__name__}"]
+                ausfaelle.append(f"{modell}: {type(e).__name__}")
                 continue
             fehler = pruefe_text(artikel, quellen, dp, entities)
             print(f"[RECHERCHE] {modell}: {len(fehler)} Verstoesse {fehler[:4]}")
@@ -3010,23 +3048,25 @@ def main():
                 artikel["blick"] = []
                 print(f"[RECHERCHE] {modell}: Kasten Auf einen Blick faellt weg {kasten[:4]}")
             if fehler:
+                texte.append((artikel, fehler, modell, pinfo))
                 continue
             fehler, pinfo = pruefe_llm(artikel, quellen, dp, key)
             print(f"[RECHERCHE] Prüfer {pinfo.get('modell')} ({pinfo.get('sekunden')} s, {pinfo.get('kosten')} $) -> "
                   f"{'bestanden' if not fehler else fehler}")
+            texte.append((artikel, fehler, modell, pinfo))
             if not (fehler and PRUEFER_ZWEITVERSUCH and pinfo.get("modell") and nr < len(schreiber)):
                 break
-            gemerkt = (artikel, fehler, modell, pinfo)
+            erst = erst or (nr, modell, fehler)
             print(f"[RECHERCHE] PRUEFER-ZWEITVERSUCH: {modell} hat {len(fehler)} Prüfer-Fund(e), "
                   f"{schreiber[nr]} schreibt neu")
-        if gemerkt:
-            # Behalten wird der neue Text, wenn er bestand oder der Pruefer ihm hoechstens so viele
-            # Funde gab wie dem ersten. Ohne Pruefer-Urteil (Ausnahme, Regelverstoss, Pruefer aus)
-            # gilt der erste Text, er hielt wenigstens alle Regeln ein.
-            erst_artikel, erst_fehler, erst_modell, erst_pinfo = gemerkt
-            if fehler and not (pinfo.get("modell") and len(fehler) <= len(erst_fehler)):
-                artikel, fehler, modell, pinfo = erst_artikel, erst_fehler, erst_modell, erst_pinfo
-            pinfo = dict(pinfo, zweitversuch={"erst": erst_modell, "erst_funde": erst_fehler[:5],
+        if texte:                        # der beste Text zaehlt, bei Gleichstand der spaetere
+            artikel, fehler, modell, pinfo = min(reversed(texte), key=lambda x: _rang(*x))
+        else:
+            artikel, fehler = None, ausfaelle or fehler
+        if len(texte) > 1:
+            print(f"[RECHERCHE] {len(texte)} Texte geschrieben, genommen wird der von {modell}")
+        if erst and versuche > erst[0]:
+            pinfo = dict(pinfo, zweitversuch={"erst": erst[1], "erst_funde": erst[2][:5],
                                                "behalten": modell, "bestanden": not fehler})
             print(f"[RECHERCHE] PRUEFER-ZWEITVERSUCH: {'bestanden' if not fehler else 'nicht bestanden'}, "
                   f"Text von {modell}")
